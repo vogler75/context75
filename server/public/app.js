@@ -361,6 +361,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
       collectionsList.innerHTML = '';
       collections.forEach(col => {
+        const colSizeKB = ((col.totalStorageBytes || 0) / 1024).toFixed(1);
+        const colSizeStr = Number(colSizeKB) > 1024 
+          ? `${(Number(colSizeKB) / 1024).toFixed(1)} MB` 
+          : `${colSizeKB} KB`;
+
         const card = document.createElement('div');
         card.className = 'collection-card';
         card.innerHTML = `
@@ -376,6 +381,9 @@ document.addEventListener('DOMContentLoaded', () => {
               </span>
               <span class="col-stat" title="Total vectorized chunks">
                 <i data-lucide="database"></i> ${col.chunkCount}
+              </span>
+              <span class="col-stat" title="Total collection storage size">
+                <i data-lucide="hard-drive"></i> ${colSizeStr}
               </span>
             </div>
             <div class="col-card-actions">
@@ -786,8 +794,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function handleSelectedFile(file) {
     const extension = file.name.split('.').pop().toLowerCase();
-    if (extension !== 'md' && extension !== 'mdx' && extension !== 'pdf') {
-      alert("Unsupported file type! Please upload a PDF or Markdown (.md, .mdx) file.");
+    if (extension !== 'md' && extension !== 'mdx' && extension !== 'pdf' && extension !== 'zip') {
+      alert("Unsupported file type! Please upload a PDF, Markdown (.md, .mdx), or ZIP archive (.zip).");
       return;
     }
 
@@ -855,10 +863,15 @@ document.addEventListener('DOMContentLoaded', () => {
     xhr.onload = () => {
       if (xhr.status === 201 || xhr.status === 202) {
         ingestProgressFill.style.width = '100%';
-        ingestStatusText.innerText = "Document uploaded successfully! Indexing in background...";
+        let successMsg = "File uploaded successfully! Indexing in background...";
+        try {
+          const resObj = JSON.parse(xhr.responseText);
+          if (resObj.message) successMsg = resObj.message;
+        } catch (e) {}
+        ingestStatusText.innerText = successMsg;
 
         setTimeout(() => {
-          alert("Document uploaded successfully! Its contents are being vectorized and indexed in the background.");
+          alert(successMsg);
           cancelUploadBtn.click();
           detailTabBtns[0].click(); // Back to docs view
           if (activeCollection) {

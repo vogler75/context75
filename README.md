@@ -85,7 +85,7 @@ The server will start with:
 ### Documents
 - `GET /api/collections/:collectionId/documents` - List documents in a collection
 - `GET /api/documents/:id` - Get document metadata
-- `POST /api/collections/:collectionId/upload` - Upload and vectorize a document
+- `POST /api/collections/:collectionId/upload` - Upload and vectorize a document or ZIP archive (.zip) containing Markdown and PDF files
 - `DELETE /api/documents/:id` - Delete a document
 
 ### Vector Chunks
@@ -107,8 +107,9 @@ When running as an MCP server, the following tools are available to LLM clients:
 ## Key Features
 
 - **Automatic Vectorization**: Documents are automatically chunked and embedded on upload
-- **Semantic Search**: Find relevant content by meaning, not just keyword matching
-- **Multiple Document Formats**: Support for Markdown, Markdown with front-matter, and PDF
+- **ZIP Archive Support**: Upload `.zip` archives containing multiple Markdown (`.md`, `.mdx`) and PDF (`.pdf`) documents; files are extracted and processed automatically
+- **Semantic Search**: Find relevant content by meaning, not just keyword matching across the collection
+- **Multiple Document Formats**: Support for Markdown, Markdown with front-matter, PDF, and ZIP archives
 - **Efficient Storage**: Uses pgvector for optimized similarity search on large embedding collections
 - **Collection Organization**: Group related documentation into logical collections
 - **Real-time Indexing**: Immediate availability of documents after upload

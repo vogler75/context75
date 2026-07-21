@@ -10,6 +10,7 @@ const mapCollection = (row: any) => ({
   description: row.description,
   documentCount: parseInt(row.documentCount || '0'),
   chunkCount: parseInt(row.chunkCount || '0'),
+  totalStorageBytes: parseInt(row.totalStorageBytes || '0'),
   createdAt: row.created_at,
   updatedAt: row.updated_at
 });
@@ -22,12 +23,21 @@ router.get('/', async (req: Request, res: Response) => {
   try {
     const result = await db.query(`
       SELECT c.*, 
-             COUNT(DISTINCT d.id) as "documentCount",
-             COUNT(DISTINCT ch.id) as "chunkCount"
+             COALESCE(d_stats.doc_count, 0) as "documentCount",
+             COALESCE(d_stats.total_size, 0) as "totalStorageBytes",
+             COALESCE(ch_stats.chunk_count, 0) as "chunkCount"
       FROM collections c
-      LEFT JOIN documents d ON d.collection_id = c.id
-      LEFT JOIN document_chunks ch ON ch.document_id = d.id
-      GROUP BY c.id
+      LEFT JOIN (
+        SELECT collection_id, COUNT(id) as doc_count, SUM(file_size_bytes) as total_size
+        FROM documents
+        GROUP BY collection_id
+      ) d_stats ON d_stats.collection_id = c.id
+      LEFT JOIN (
+        SELECT d.collection_id, COUNT(ch.id) as chunk_count
+        FROM document_chunks ch
+        JOIN documents d ON d.id = ch.document_id
+        GROUP BY d.collection_id
+      ) ch_stats ON ch_stats.collection_id = c.id
       ORDER BY c.created_at DESC
     `);
     
@@ -48,21 +58,39 @@ router.get('/:id', async (req: Request, res: Response) => {
     
     const queryStr = isUuid
       ? `SELECT c.*, 
-                COUNT(DISTINCT d.id) as "documentCount",
-                COUNT(DISTINCT ch.id) as "chunkCount"
+                COALESCE(d_stats.doc_count, 0) as "documentCount",
+                COALESCE(d_stats.total_size, 0) as "totalStorageBytes",
+                COALESCE(ch_stats.chunk_count, 0) as "chunkCount"
          FROM collections c
-         LEFT JOIN documents d ON d.collection_id = c.id
-         LEFT JOIN document_chunks ch ON ch.document_id = d.id
-         WHERE c.id = $1
-         GROUP BY c.id`
+         LEFT JOIN (
+           SELECT collection_id, COUNT(id) as doc_count, SUM(file_size_bytes) as total_size
+           FROM documents
+           GROUP BY collection_id
+         ) d_stats ON d_stats.collection_id = c.id
+         LEFT JOIN (
+           SELECT d.collection_id, COUNT(ch.id) as chunk_count
+           FROM document_chunks ch
+           JOIN documents d ON d.id = ch.document_id
+           GROUP BY d.collection_id
+         ) ch_stats ON ch_stats.collection_id = c.id
+         WHERE c.id = $1`
       : `SELECT c.*, 
-                COUNT(DISTINCT d.id) as "documentCount",
-                COUNT(DISTINCT ch.id) as "chunkCount"
+                COALESCE(d_stats.doc_count, 0) as "documentCount",
+                COALESCE(d_stats.total_size, 0) as "totalStorageBytes",
+                COALESCE(ch_stats.chunk_count, 0) as "chunkCount"
          FROM collections c
-         LEFT JOIN documents d ON d.collection_id = c.id
-         LEFT JOIN document_chunks ch ON ch.document_id = d.id
-         WHERE c.name = $1
-         GROUP BY c.id`;
+         LEFT JOIN (
+           SELECT collection_id, COUNT(id) as doc_count, SUM(file_size_bytes) as total_size
+           FROM documents
+           GROUP BY collection_id
+         ) d_stats ON d_stats.collection_id = c.id
+         LEFT JOIN (
+           SELECT d.collection_id, COUNT(ch.id) as chunk_count
+           FROM document_chunks ch
+           JOIN documents d ON d.id = ch.document_id
+           GROUP BY d.collection_id
+         ) ch_stats ON ch_stats.collection_id = c.id
+         WHERE c.name = $1`;
 
     const result = await db.query(queryStr, [id]);
     
@@ -105,7 +133,7 @@ router.post('/', async (req: Request, res: Response) => {
       RETURNING *
     `, [name, displayName, description || ""]);
 
-    res.status(201).json(mapCollection({ ...result.rows[0], documentCount: 0, chunkCount: 0 }));
+    res.status(201).json(mapCollection({ ...result.rows[0], documentCount: 0, chunkCount: 0, totalStorageBytes: 0 }));
   } catch (error: any) {
     res.status(500).json({ error: "Failed to create collection", details: error.message });
   }
@@ -157,17 +185,17 @@ router.put('/:id', async (req: Request, res: Response) => {
 
     // Fetch counts to keep payload shape consistent
     const counts = await db.query(`
-      SELECT COUNT(DISTINCT d.id) as "documentCount",
-             COUNT(DISTINCT ch.id) as "chunkCount"
-      FROM documents d
-      LEFT JOIN document_chunks ch ON ch.document_id = d.id
-      WHERE d.collection_id = $1
+      SELECT 
+        (SELECT COUNT(id) FROM documents WHERE collection_id = $1) as "documentCount",
+        (SELECT COALESCE(SUM(file_size_bytes), 0) FROM documents WHERE collection_id = $1) as "totalStorageBytes",
+        (SELECT COUNT(ch.id) FROM document_chunks ch JOIN documents d ON d.id = ch.document_id WHERE d.collection_id = $1) as "chunkCount"
     `, [id]);
 
     res.json(mapCollection({ 
       ...result.rows[0], 
       documentCount: counts.rows[0].documentCount,
-      chunkCount: counts.rows[0].chunkCount
+      chunkCount: counts.rows[0].chunkCount,
+      totalStorageBytes: counts.rows[0].totalStorageBytes
     }));
   } catch (error: any) {
     res.status(500).json({ error: "Failed to update collection", details: error.message });

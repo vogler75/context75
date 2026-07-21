@@ -2,6 +2,8 @@ import { Router, Request, Response } from 'express';
 import multer from 'multer';
 import crypto from 'crypto';
 import fs from 'fs';
+import path from 'path';
+import AdmZip from 'adm-zip';
 import * as db from '../db';
 import { parseDocument } from '../services/parser';
 import { chunkText } from '../services/chunker';
@@ -200,7 +202,7 @@ const runBackgroundVectorization = async (docId: string, filePath: string, ext: 
 
 /**
  * POST /api/collections/:collectionId/upload
- * Upload a file (Markdown or PDF) and trigger background vectorization.
+ * Upload a file (Markdown, PDF, or ZIP archive) and trigger background vectorization.
  */
 router.post('/collections/:collectionId/upload', upload.single('file'), async (req: Request, res: Response) => {
   const { collectionId } = req.params;
@@ -212,9 +214,9 @@ router.post('/collections/:collectionId/upload', upload.single('file'), async (r
   }
 
   const fileExtension = file.originalname.split('.').pop()?.toLowerCase();
-  if (fileExtension !== 'md' && fileExtension !== 'pdf' && fileExtension !== 'mdx') {
+  if (fileExtension !== 'md' && fileExtension !== 'pdf' && fileExtension !== 'mdx' && fileExtension !== 'zip') {
     if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
-    return res.status(400).json({ error: "Unsupported file type. Only Markdown (.md, .mdx) and PDF (.pdf) files are supported." });
+    return res.status(400).json({ error: "Unsupported file type. Only Markdown (.md, .mdx), PDF (.pdf), and ZIP archives (.zip) are supported." });
   }
 
   // Check if collection exists
@@ -224,7 +226,108 @@ router.post('/collections/:collectionId/upload', upload.single('file'), async (r
     return res.status(404).json({ error: "Collection not found" });
   }
 
-  // Calculate file checksum to detect duplicates
+  // Handle ZIP Archives
+  if (fileExtension === 'zip') {
+    try {
+      const zip = new AdmZip(file.path);
+      const zipEntries = zip.getEntries();
+
+      // Filter valid entries (.md, .mdx, .pdf) ignoring macOS metadata (__MACOSX) and hidden files (.*)
+      const validEntries = zipEntries.filter(entry => {
+        if (entry.isDirectory) return false;
+        const entryName = entry.entryName;
+        if (entryName.includes('__MACOSX') || entryName.split('/').some(part => part.startsWith('.'))) {
+          return false;
+        }
+        const ext = entryName.split('.').pop()?.toLowerCase();
+        return ext === 'md' || ext === 'mdx' || ext === 'pdf';
+      });
+
+      if (validEntries.length === 0) {
+        if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
+        return res.status(400).json({ error: "No supported documents (.md, .mdx, .pdf) found inside the uploaded ZIP archive." });
+      }
+
+      const createdDocs: any[] = [];
+      let skippedCount = 0;
+      const tasksToProcess: { docId: string; filePath: string; ext: string }[] = [];
+
+      for (const entry of validEntries) {
+        const entryBuffer = entry.getData();
+        const ext = entry.entryName.split('.').pop()?.toLowerCase() || 'md';
+        const checksum = crypto.createHash('sha256').update(entryBuffer).digest('hex');
+
+        // Duplicate check per file in this collection
+        const duplicateResult = await db.query(
+          'SELECT id FROM documents WHERE collection_id = $1 AND checksum = $2',
+          [collectionId, checksum]
+        );
+        if (duplicateResult.rows.length > 0) {
+          skippedCount++;
+          continue;
+        }
+
+        // Save extracted file to disk inside uploads/
+        const fileId = crypto.randomBytes(16).toString('hex');
+        const destPath = path.join('uploads', `${fileId}.${ext}`);
+        fs.writeFileSync(destPath, entryBuffer);
+
+        const docTitle = entry.entryName.replace(/^\.\//, '');
+        const fileSize = entryBuffer.length;
+
+        // Save initial document record as pending
+        const docInsertResult = await db.query(`
+          INSERT INTO documents (collection_id, title, file_path, file_type, checksum, file_size_bytes, status, status_message, progress_percent)
+          VALUES ($1, $2, $3, $4, $5, $6, 'pending', 'Initializing vectorization task...', 0)
+          RETURNING *
+        `, [collectionId, docTitle, destPath, ext, checksum, fileSize]);
+
+        const insertedDoc = docInsertResult.rows[0];
+        createdDocs.push(mapDocument({ ...insertedDoc, chunkCount: 0 }));
+        tasksToProcess.push({ docId: insertedDoc.id, filePath: destPath, ext });
+      }
+
+      // Cleanup uploaded temp zip file
+      if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
+
+      if (createdDocs.length === 0 && skippedCount > 0) {
+        return res.status(409).json({
+          error: `All ${skippedCount} supported document(s) inside the ZIP archive already exist in this collection.`,
+          skippedDuplicates: skippedCount
+        });
+      }
+
+      // Trigger sequential background vectorization for all extracted files
+      (async () => {
+        for (const task of tasksToProcess) {
+          try {
+            await runBackgroundVectorization(task.docId, task.filePath, task.ext);
+          } catch (err) {
+            console.error(`Error in zip background vectorization for ${task.docId}:`, err);
+          }
+        }
+      })().catch(err => {
+        console.error("Unhandled error in zip batch vectorization worker:", err);
+      });
+
+      return res.status(202).json({
+        message: `ZIP archive processed. Extracted ${createdDocs.length} document(s) for background vectorization.` + (skippedCount > 0 ? ` (${skippedCount} duplicate(s) skipped)` : ''),
+        summary: {
+          totalFound: validEntries.length,
+          createdCount: createdDocs.length,
+          skippedDuplicates: skippedCount
+        },
+        documents: createdDocs
+      });
+
+    } catch (error: any) {
+      if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
+      console.error("ZIP processing error:", error);
+      return res.status(500).json({ error: "Failed to extract or process ZIP archive", details: error.message });
+    }
+  }
+
+  // Calculate file checksum to detect duplicates for single file upload
   const fileBuffer = fs.readFileSync(file.path);
   const checksum = crypto.createHash('sha256').update(fileBuffer).digest('hex');
 
@@ -244,13 +347,14 @@ router.post('/collections/:collectionId/upload', upload.single('file'), async (r
     }
 
     const docTitle = title || file.originalname.replace(/\.[^/.]+$/, "");
+    const fileSize = file.size || fileBuffer.length;
 
     // Save initial document record as pending
     const docInsertResult = await db.query(`
-      INSERT INTO documents (collection_id, title, file_path, file_type, checksum, status, status_message, progress_percent)
-      VALUES ($1, $2, $3, $4, $5, 'pending', 'Initializing vectorization task...', 0)
+      INSERT INTO documents (collection_id, title, file_path, file_type, checksum, file_size_bytes, status, status_message, progress_percent)
+      VALUES ($1, $2, $3, $4, $5, $6, 'pending', 'Initializing vectorization task...', 0)
       RETURNING *
-    `, [collectionId, docTitle, file.path, fileExtension, checksum]);
+    `, [collectionId, docTitle, file.path, fileExtension, checksum, fileSize]);
 
     const insertedDoc = docInsertResult.rows[0];
 

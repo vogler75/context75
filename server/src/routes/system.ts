@@ -53,7 +53,7 @@ router.get('/stats', async (req: Request, res: Response) => {
     const colCount = await db.query('SELECT COUNT(*)::int as count FROM collections');
     const docCount = await db.query('SELECT COUNT(*)::int as count FROM documents');
     const chunkCount = await db.query('SELECT COUNT(*)::int as count FROM document_chunks');
-    const storageSum = await db.query('SELECT COALESCE(SUM(octet_length(raw_content)), 0)::bigint as bytes FROM documents');
+    const storageSum = await db.query('SELECT COALESCE(SUM(COALESCE(NULLIF(file_size_bytes, 0), octet_length(raw_content), 0)), 0)::bigint as bytes FROM documents');
 
     res.json({
       collectionsCount: colCount.rows[0].count,

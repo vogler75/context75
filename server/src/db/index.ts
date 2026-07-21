@@ -59,6 +59,7 @@ export const initDb = async () => {
           progress_percent INT DEFAULT 0,
           total_chunks INT DEFAULT 0,
           processed_chunks INT DEFAULT 0,
+          file_size_bytes BIGINT DEFAULT 0,
           created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
           updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
@@ -70,6 +71,7 @@ export const initDb = async () => {
     await client.query(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS progress_percent INT DEFAULT 0;`);
     await client.query(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS total_chunks INT DEFAULT 0;`);
     await client.query(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS processed_chunks INT DEFAULT 0;`);
+    await client.query(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_size_bytes BIGINT DEFAULT 0;`);
 
     await client.query(`
       CREATE TABLE IF NOT EXISTS document_chunks (
