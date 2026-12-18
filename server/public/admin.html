@@ -11,9 +11,6 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
   <!-- Lucide Icons -->
   <script src="https://unpkg.com/lucide@latest"></script>
-  <!-- Leaflet Map (for MCP Access Geo Map) -->
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <!-- Custom Styling -->
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -495,22 +492,16 @@
           </div>
         </div>
 
-        <!-- Geographic Access Map Card -->
+        <!-- Geographic Access Regions Card -->
         <div class="mcp-chart-card mcp-map-card">
           <div class="mcp-chart-header" style="margin-bottom: 12px;">
             <div>
-              <h2>Access Regions Map</h2>
-              <p class="mcp-chart-subtitle" id="mcp-map-subtitle">Geographic distribution of MCP calls for the selected time range — larger bubbles indicate more calls</p>
+              <h2>Access Regions</h2>
+              <p class="mcp-chart-subtitle" id="mcp-map-subtitle">Geographic distribution of MCP calls for the selected time range</p>
             </div>
             <div class="mcp-map-summary" id="mcp-map-summary">0 mapped calls</div>
           </div>
-          <div class="mcp-map-layout">
-            <div id="mcp-geo-map" class="mcp-geo-map"></div>
-            <div class="mcp-top-regions" id="mcp-top-regions">
-              <h4>Top Regions</h4>
-              <div id="mcp-top-regions-list" class="mcp-top-regions-list"></div>
-            </div>
-          </div>
+          <div id="mcp-top-regions-list" class="mcp-regions-grid"></div>
         </div>
 
         <!-- Access Log Table Card -->

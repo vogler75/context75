@@ -1358,11 +1358,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const mcpClientsTableBody = document.getElementById('mcp-clients-table-body');
   const logsPageSizeSelect = document.getElementById('logs-page-size');
 
-  const mcpGeoMapEl = document.getElementById('mcp-geo-map');
   const mcpMapSummary = document.getElementById('mcp-map-summary');
   const mcpTopRegionsList = document.getElementById('mcp-top-regions-list');
-  let leafletMap = null;
-  let leafletLayerGroup = null;
 
   if (chartDateInput) {
     chartDateInput.value = mcpLogsState.selectedDate;
@@ -1608,25 +1605,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   async function loadMcpGeoMap() {
-    if (!mcpGeoMapEl || typeof window.L === 'undefined') return;
-
-    if (!leafletMap) {
-      leafletMap = window.L.map(mcpGeoMapEl, {
-        center: [28, 10],
-        zoom: 2,
-        minZoom: 1,
-        maxZoom: 12,
-        worldCopyJump: true,
-      });
-      window.L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-        attribution: '&copy; OpenStreetMap &copy; CARTO',
-        subdomains: 'abcd',
-        maxZoom: 18,
-      }).addTo(leafletMap);
-      leafletLayerGroup = window.L.layerGroup().addTo(leafletMap);
-    }
-
-    setTimeout(() => leafletMap && leafletMap.invalidateSize(), 60);
+    if (!mcpTopRegionsList) return;
 
     try {
       const params = buildMcpFilterParams(false);
@@ -1645,60 +1624,32 @@ document.addEventListener('DOMContentLoaded', () => {
             : `${mapped} mapped call${mapped === 1 ? '' : 's'} across ${points.length} region${points.length === 1 ? '' : 's'}`;
       }
 
-      leafletLayerGroup.clearLayers();
-
       if (points.length === 0) {
-        if (mcpTopRegionsList) {
-          mcpTopRegionsList.innerHTML = '<div style="font-size: 0.78rem; color: var(--text-muted); padding: 8px 2px;">No public IP locations in this time range.</div>';
-        }
+        mcpTopRegionsList.innerHTML =
+          '<div style="font-size: 0.82rem; color: var(--text-muted); padding: 6px 2px;">No public IP locations recorded in this time range.</div>';
         return;
       }
 
       const maxCalls = Math.max(1, ...points.map((p) => p.callCount));
-      const bounds = [];
+      mcpTopRegionsList.innerHTML = '';
 
-      points.forEach((pt) => {
-        const radius = 6 + Math.sqrt(pt.callCount / maxCalls) * 22;
-        const marker = window.L.circleMarker([pt.latitude, pt.longitude], {
-          radius,
-          color: '#a78bfa',
-          weight: 1.5,
-          fillColor: '#8b5cf6',
-          fillOpacity: 0.52,
-        });
-        const errLine = pt.errorCount > 0 ? `<br><span style="color:#f87171">${pt.errorCount} errors</span>` : '';
-        marker.bindTooltip(
-          `<strong>${escapeHtml(pt.label)}</strong><br>${pt.callCount} call${pt.callCount === 1 ? '' : 's'} · ${pt.uniqueIps} IP${pt.uniqueIps === 1 ? '' : 's'}${errLine}`,
-          { direction: 'top', opacity: 0.95 }
-        );
-        marker.addTo(leafletLayerGroup);
-        bounds.push([pt.latitude, pt.longitude]);
-      });
-
-      if (bounds.length === 1) {
-        leafletMap.setView(bounds[0], 5);
-      } else if (bounds.length > 1) {
-        leafletMap.fitBounds(bounds, { padding: [30, 30], maxZoom: 6 });
-      }
-
-      if (mcpTopRegionsList) {
-        mcpTopRegionsList.innerHTML = '';
-        points.slice(0, 12).forEach((pt) => {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'region-row-btn';
-          btn.innerHTML = `
+      points.slice(0, 24).forEach((pt) => {
+        const pct = Math.max(4, Math.round((pt.callCount / maxCalls) * 100));
+        const errPart = pt.errorCount > 0 ? ` · <span style="color: var(--accent-red);">${pt.errorCount} err</span>` : '';
+        const card = document.createElement('div');
+        card.className = 'region-card';
+        card.innerHTML = `
+          <div class="region-card-top">
             <span class="region-row-label" title="${escapeHtml(pt.label)}">${escapeHtml(pt.label)}</span>
             <span class="region-row-count">${pt.callCount}</span>
-          `;
-          btn.addEventListener('click', () => {
-            if (leafletMap) leafletMap.setView([pt.latitude, pt.longitude], 6);
-          });
-          mcpTopRegionsList.appendChild(btn);
-        });
-      }
+          </div>
+          <div class="region-card-bar"><div class="region-card-bar-fill" style="width:${pct}%"></div></div>
+          <div class="region-card-meta">${pt.uniqueIps} unique IP${pt.uniqueIps === 1 ? '' : 's'}${errPart}</div>
+        `;
+        mcpTopRegionsList.appendChild(card);
+      });
     } catch {
-      if (mcpMapSummary) mcpMapSummary.innerText = 'Failed to load map data';
+      if (mcpMapSummary) mcpMapSummary.innerText = 'Failed to load region data';
     }
   }
 
