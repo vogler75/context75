@@ -2199,3 +2199,135 @@ select option {
   font-size: 0.78rem;
   color: var(--text-muted);
 }
+
+/* MCP Geo Map & Client Grouping */
+.mcp-map-card {
+  margin-top: 18px;
+}
+
+.mcp-map-summary {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-glass);
+  border-radius: 999px;
+  padding: 5px 12px;
+  white-space: nowrap;
+}
+
+.mcp-map-layout {
+  display: grid;
+  grid-template-columns: 1fr 250px;
+  gap: 16px;
+  align-items: stretch;
+}
+
+.mcp-geo-map {
+  height: 310px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border-glass);
+  background: #0b1220;
+  z-index: 1;
+}
+
+.mcp-top-regions {
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid var(--border-glass);
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 310px;
+  overflow-y: auto;
+}
+
+.mcp-top-regions h4 {
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  margin-bottom: 2px;
+}
+
+.mcp-top-regions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.region-row-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-glass);
+  background: rgba(255, 255, 255, 0.02);
+  color: #e2e8f0;
+  font-size: 0.8rem;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.15s ease;
+}
+
+.region-row-btn:hover {
+  border-color: var(--primary);
+  background: rgba(139, 92, 246, 0.12);
+}
+
+.region-row-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.region-row-count {
+  font-weight: 700;
+  color: #c4b5fd;
+  flex-shrink: 0;
+}
+
+.chart-bar-group.selected .chart-bar-rect {
+  stroke: #f8fafc;
+  stroke-width: 2px;
+  filter: brightness(1.2);
+}
+
+.page-size-select {
+  padding: 5px 10px !important;
+  font-size: 0.78rem !important;
+  border-radius: 7px !important;
+}
+
+.client-calls-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.client-calls-bar {
+  width: 60px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+
+.client-calls-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #8b5cf6, #3b82f6);
+}
+
+@media (max-width: 960px) {
+  .mcp-map-layout {
+    grid-template-columns: 1fr;
+  }
+  .mcp-top-regions {
+    max-height: 180px;
+  }
+}

@@ -1341,13 +1341,28 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const mcpLogsState = {
     chartMode: 'days', // 'days' | 'hours'
+    viewMode: 'all',   // 'all' | 'clients'
     selectedDate: formatLocalYmd(new Date()),
-    filterDate: null, // YYYY-MM-DD or null
+    filterDate: null,  // YYYY-MM-DD or null
+    filterHour: null,  // 0..23 or null
     limit: 50,
     offset: 0,
     total: 0,
     lastStats: null
   };
+
+  const logsViewAllBtn = document.getElementById('logs-view-all');
+  const logsViewClientsBtn = document.getElementById('logs-view-clients');
+  const mcpLogsTableEl = document.getElementById('mcp-logs-table');
+  const mcpClientsTableEl = document.getElementById('mcp-clients-table');
+  const mcpClientsTableBody = document.getElementById('mcp-clients-table-body');
+  const logsPageSizeSelect = document.getElementById('logs-page-size');
+
+  const mcpGeoMapEl = document.getElementById('mcp-geo-map');
+  const mcpMapSummary = document.getElementById('mcp-map-summary');
+  const mcpTopRegionsList = document.getElementById('mcp-top-regions-list');
+  let leafletMap = null;
+  let leafletLayerGroup = null;
 
   if (chartDateInput) {
     chartDateInput.value = mcpLogsState.selectedDate;
@@ -1360,15 +1375,27 @@ document.addEventListener('DOMContentLoaded', () => {
     chartModeHoursBtn.classList.toggle('active', isHours);
     chartDayControls.classList.toggle('hidden', !isHours);
 
+    if (logsViewAllBtn && logsViewClientsBtn) {
+      const isClients = mcpLogsState.viewMode === 'clients';
+      logsViewAllBtn.classList.toggle('active', !isClients);
+      logsViewClientsBtn.classList.toggle('active', isClients);
+      if (mcpLogsTableEl) mcpLogsTableEl.classList.toggle('hidden', isClients);
+      if (mcpClientsTableEl) mcpClientsTableEl.classList.toggle('hidden', !isClients);
+    }
+
     if (isHours) {
       chartDateInput.value = mcpLogsState.selectedDate;
-      chartSubtitle.innerText = `Hourly breakdown for ${mcpLogsState.selectedDate}`;
+      chartSubtitle.innerText = `Hourly breakdown for ${mcpLogsState.selectedDate} — click any hour bar to filter`;
     } else {
       chartSubtitle.innerText = 'Last 7 days — click any day bar to zoom into hourly view';
     }
 
     if (mcpLogsState.filterDate) {
-      logsDateChipText.innerText = mcpLogsState.filterDate;
+      const hourSuffix =
+        mcpLogsState.filterHour !== null
+          ? ` · ${String(mcpLogsState.filterHour).padStart(2, '0')}:00–${String(mcpLogsState.filterHour).padStart(2, '0')}:59`
+          : '';
+      logsDateChipText.innerText = `${mcpLogsState.filterDate}${hourSuffix}`;
       logsDateChip.classList.remove('hidden');
     } else {
       logsDateChip.classList.add('hidden');
@@ -1377,7 +1404,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   async function loadMcpLogsView() {
     updateChartControlUI();
-    await Promise.all([loadMcpChartStats(), loadMcpLogsTable()]);
+    await Promise.all([loadMcpChartStats(), loadMcpLogsTable(), loadMcpGeoMap()]);
   }
 
   async function loadMcpChartStats() {
@@ -1451,9 +1478,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
       const showXLabel = isDays || idx % 2 === 0 || idx === buckets.length - 1;
       const xLabel = isDays ? b.label : b.key;
+      const isSelectedHour = !isDays && mcpLogsState.filterHour !== null && Number(b.key) === mcpLogsState.filterHour;
 
       barsSvg += `
-        <g class="chart-bar-group ${isDays ? 'clickable' : ''}" data-index="${idx}">
+        <g class="chart-bar-group clickable ${isSelectedHour ? 'selected' : ''}" data-index="${idx}">
           <rect class="chart-bar-hit" x="${padLeft + slotW * idx}" y="${padTop}" width="${slotW}" height="${plotH + padBottom}" />
           ${b.count > 0 ? `
             <rect class="chart-bar-rect" x="${barX}" y="${barY}" width="${barW}" height="${barH}" rx="4" fill="url(#mcpBarGrad)" />
@@ -1499,7 +1527,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const errLine = bucket.errorCount > 0
           ? ` · <span style="color: var(--accent-red)">${bucket.errorCount} errors</span>`
           : '';
-        const hint = isDays ? '<div class="tt-hint">Click to zoom into hourly view</div>' : '';
+        const hint = isDays
+          ? '<div class="tt-hint">Click to zoom into hourly view</div>'
+          : '<div class="tt-hint">Click to filter table &amp; map by this hour</div>';
 
         chartTooltip.innerHTML = `
           <div class="tt-title">${escapeHtml(title)}</div>
@@ -1520,21 +1550,37 @@ document.addEventListener('DOMContentLoaded', () => {
           mcpLogsState.chartMode = 'hours';
           mcpLogsState.selectedDate = bucket.key;
           mcpLogsState.filterDate = bucket.key;
+          mcpLogsState.filterHour = null;
           mcpLogsState.offset = 0;
           chartTooltip.classList.add('hidden');
           loadMcpLogsView();
+        });
+      } else {
+        group.addEventListener('click', () => {
+          const clickedHour = Number(bucket.key);
+          mcpLogsState.filterDate = mcpLogsState.selectedDate;
+          mcpLogsState.filterHour = mcpLogsState.filterHour === clickedHour ? null : clickedHour;
+          mcpLogsState.offset = 0;
+          chartTooltip.classList.add('hidden');
+          updateChartControlUI();
+          renderMcpChart(data);
+          loadMcpLogsTable();
+          loadMcpGeoMap();
         });
       }
     });
   }
 
-  async function loadMcpLogsTable() {
+  function buildMcpFilterParams(includePagination = true) {
     const tzOffset = new Date().getTimezoneOffset();
     const params = new URLSearchParams({
-      limit: String(mcpLogsState.limit),
-      offset: String(mcpLogsState.offset),
       tzOffset: String(tzOffset)
     });
+
+    if (includePagination) {
+      params.set('limit', String(mcpLogsState.limit));
+      params.set('offset', String(mcpLogsState.offset));
+    }
 
     const search = logsSearchInput.value.trim();
     if (search) params.set('search', search);
@@ -1551,6 +1597,186 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (mcpLogsState.filterDate) {
       params.set('date', mcpLogsState.filterDate);
+      if (mcpLogsState.filterHour !== null) {
+        params.set('hour', String(mcpLogsState.filterHour));
+      }
+    } else {
+      params.set('days', '7');
+    }
+
+    return params;
+  }
+
+  async function loadMcpGeoMap() {
+    if (!mcpGeoMapEl || typeof window.L === 'undefined') return;
+
+    if (!leafletMap) {
+      leafletMap = window.L.map(mcpGeoMapEl, {
+        center: [28, 10],
+        zoom: 2,
+        minZoom: 1,
+        maxZoom: 12,
+        worldCopyJump: true,
+      });
+      window.L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+        attribution: '&copy; OpenStreetMap &copy; CARTO',
+        subdomains: 'abcd',
+        maxZoom: 18,
+      }).addTo(leafletMap);
+      leafletLayerGroup = window.L.layerGroup().addTo(leafletMap);
+    }
+
+    setTimeout(() => leafletMap && leafletMap.invalidateSize(), 60);
+
+    try {
+      const params = buildMcpFilterParams(false);
+      const res = await fetch(`/api/mcp-logs/geo?${params.toString()}`);
+      if (!res.ok) throw new Error('Failed to load geo data');
+      const data = await res.json();
+
+      const points = data.points || [];
+      const mapped = Number(data.totalMappedCalls || 0);
+      const unmapped = Number(data.totalUnmappedCalls || 0);
+
+      if (mcpMapSummary) {
+        mcpMapSummary.innerText =
+          unmapped > 0
+            ? `${mapped} mapped call${mapped === 1 ? '' : 's'} across ${points.length} region${points.length === 1 ? '' : 's'} (${unmapped} local/unmapped)`
+            : `${mapped} mapped call${mapped === 1 ? '' : 's'} across ${points.length} region${points.length === 1 ? '' : 's'}`;
+      }
+
+      leafletLayerGroup.clearLayers();
+
+      if (points.length === 0) {
+        if (mcpTopRegionsList) {
+          mcpTopRegionsList.innerHTML = '<div style="font-size: 0.78rem; color: var(--text-muted); padding: 8px 2px;">No public IP locations in this time range.</div>';
+        }
+        return;
+      }
+
+      const maxCalls = Math.max(1, ...points.map((p) => p.callCount));
+      const bounds = [];
+
+      points.forEach((pt) => {
+        const radius = 6 + Math.sqrt(pt.callCount / maxCalls) * 22;
+        const marker = window.L.circleMarker([pt.latitude, pt.longitude], {
+          radius,
+          color: '#a78bfa',
+          weight: 1.5,
+          fillColor: '#8b5cf6',
+          fillOpacity: 0.52,
+        });
+        const errLine = pt.errorCount > 0 ? `<br><span style="color:#f87171">${pt.errorCount} errors</span>` : '';
+        marker.bindTooltip(
+          `<strong>${escapeHtml(pt.label)}</strong><br>${pt.callCount} call${pt.callCount === 1 ? '' : 's'} · ${pt.uniqueIps} IP${pt.uniqueIps === 1 ? '' : 's'}${errLine}`,
+          { direction: 'top', opacity: 0.95 }
+        );
+        marker.addTo(leafletLayerGroup);
+        bounds.push([pt.latitude, pt.longitude]);
+      });
+
+      if (bounds.length === 1) {
+        leafletMap.setView(bounds[0], 5);
+      } else if (bounds.length > 1) {
+        leafletMap.fitBounds(bounds, { padding: [30, 30], maxZoom: 6 });
+      }
+
+      if (mcpTopRegionsList) {
+        mcpTopRegionsList.innerHTML = '';
+        points.slice(0, 12).forEach((pt) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'region-row-btn';
+          btn.innerHTML = `
+            <span class="region-row-label" title="${escapeHtml(pt.label)}">${escapeHtml(pt.label)}</span>
+            <span class="region-row-count">${pt.callCount}</span>
+          `;
+          btn.addEventListener('click', () => {
+            if (leafletMap) leafletMap.setView([pt.latitude, pt.longitude], 6);
+          });
+          mcpTopRegionsList.appendChild(btn);
+        });
+      }
+    } catch {
+      if (mcpMapSummary) mcpMapSummary.innerText = 'Failed to load map data';
+    }
+  }
+
+  async function loadMcpLogsTable() {
+    updateChartControlUI();
+    const params = buildMcpFilterParams(true);
+
+    if (mcpLogsState.viewMode === 'clients') {
+      try {
+        const response = await fetch(`/api/mcp-logs/clients?${params.toString()}`);
+        if (!response.ok) throw new Error('Failed to load grouped clients');
+        const data = await response.json();
+
+        mcpLogsState.total = data.total;
+        const clients = data.clients || [];
+
+        if (clients.length === 0) {
+          mcpClientsTableBody.innerHTML = '';
+          logsEmptyState.classList.remove('hidden');
+        } else {
+          logsEmptyState.classList.add('hidden');
+          mcpClientsTableBody.innerHTML = '';
+          const maxCalls = Math.max(1, ...clients.map((c) => c.callCount));
+
+          clients.forEach((c) => {
+            const tr = document.createElement('tr');
+            const nameLabel = c.clientName
+              ? `${c.clientName}${c.clientVersion ? ` v${c.clientVersion}` : ''}`
+              : (c.userAgent || 'Unknown Client');
+            const locParts = [c.city, c.country].filter(Boolean).join(', ');
+            const pct = Math.max(4, Math.round((c.callCount / maxCalls) * 100));
+
+            tr.innerHTML = `
+              <td>
+                <span class="user-cell-primary" title="${escapeHtml(nameLabel)}">${escapeHtml(nameLabel)}</span>
+                <span class="user-cell-sub">
+                  <span class="log-transport-badge ${c.transport === 'stdio' ? 'stdio' : ''}">${escapeHtml(c.transport)}</span>
+                  ${c.authUser ? ` · User: ${escapeHtml(c.authUser)}` : ''}
+                </span>
+              </td>
+              <td>
+                <span class="user-cell-primary" style="font-family: monospace; font-size: 0.82rem;">${escapeHtml(c.clientIp || '—')}</span>
+                <span class="user-cell-sub">${escapeHtml([locParts, c.timezone].filter(Boolean).join(' · ') || '—')}</span>
+              </td>
+              <td>
+                <div class="client-calls-cell">
+                  <strong>${c.callCount}</strong>
+                  <div class="client-calls-bar"><div class="client-calls-bar-fill" style="width:${pct}%"></div></div>
+                </div>
+              </td>
+              <td>${c.errorCount > 0 ? `<span class="log-status-badge error">${c.errorCount}</span>` : '<span style="color: var(--text-muted);">0</span>'}</td>
+              <td style="white-space: nowrap;">${c.avgDurationMs} ms</td>
+              <td><span class="log-method-badge">${escapeHtml(c.topTool || '—')}</span></td>
+              <td class="log-time-cell">${escapeHtml(new Date(c.lastSeen).toLocaleString())}</td>
+            `;
+
+            tr.title = 'Click to view individual calls from this client';
+            tr.addEventListener('click', () => {
+              const filterToken = c.clientIp || c.clientName || '';
+              if (filterToken) logsSearchInput.value = filterToken;
+              mcpLogsState.viewMode = 'all';
+              mcpLogsState.offset = 0;
+              loadMcpLogsTable();
+              loadMcpGeoMap();
+            });
+            mcpClientsTableBody.appendChild(tr);
+          });
+        }
+
+        const startIdx = data.total === 0 ? 0 : data.offset + 1;
+        const endIdx = Math.min(data.offset + clients.length, data.total);
+        logsPaginationInfo.innerText = `Showing ${startIdx}–${endIdx} of ${data.total} clients`;
+        logsPrevPageBtn.disabled = data.offset <= 0;
+        logsNextPageBtn.disabled = data.offset + clients.length >= data.total;
+      } catch {
+        mcpClientsTableBody.innerHTML = `<tr><td colspan="7" style="color: var(--accent-red); text-align: center;">Failed to load grouped clients.</td></tr>`;
+      }
+      return;
     }
 
     try {
@@ -1685,6 +1911,7 @@ document.addEventListener('DOMContentLoaded', () => {
   chartModeDaysBtn.addEventListener('click', () => {
     mcpLogsState.chartMode = 'days';
     mcpLogsState.filterDate = null;
+    mcpLogsState.filterHour = null;
     mcpLogsState.offset = 0;
     loadMcpLogsView();
   });
@@ -1692,6 +1919,7 @@ document.addEventListener('DOMContentLoaded', () => {
   chartModeHoursBtn.addEventListener('click', () => {
     mcpLogsState.chartMode = 'hours';
     mcpLogsState.filterDate = mcpLogsState.selectedDate;
+    mcpLogsState.filterHour = null;
     mcpLogsState.offset = 0;
     loadMcpLogsView();
   });
@@ -1699,6 +1927,7 @@ document.addEventListener('DOMContentLoaded', () => {
   chartBack7dBtn.addEventListener('click', () => {
     mcpLogsState.chartMode = 'days';
     mcpLogsState.filterDate = null;
+    mcpLogsState.filterHour = null;
     mcpLogsState.offset = 0;
     loadMcpLogsView();
   });
@@ -1707,6 +1936,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!chartDateInput.value) return;
     mcpLogsState.selectedDate = chartDateInput.value;
     mcpLogsState.filterDate = chartDateInput.value;
+    mcpLogsState.filterHour = null;
     mcpLogsState.offset = 0;
     loadMcpLogsView();
   });
@@ -1714,6 +1944,7 @@ document.addEventListener('DOMContentLoaded', () => {
   chartPrevDayBtn.addEventListener('click', () => {
     mcpLogsState.selectedDate = shiftYmd(mcpLogsState.selectedDate, -1);
     mcpLogsState.filterDate = mcpLogsState.selectedDate;
+    mcpLogsState.filterHour = null;
     mcpLogsState.offset = 0;
     loadMcpLogsView();
   });
@@ -1724,10 +1955,36 @@ document.addEventListener('DOMContentLoaded', () => {
     if (next <= today) {
       mcpLogsState.selectedDate = next;
       mcpLogsState.filterDate = next;
+      mcpLogsState.filterHour = null;
       mcpLogsState.offset = 0;
       loadMcpLogsView();
     }
   });
+
+  if (logsViewAllBtn) {
+    logsViewAllBtn.addEventListener('click', () => {
+      mcpLogsState.viewMode = 'all';
+      mcpLogsState.offset = 0;
+      loadMcpLogsTable();
+    });
+  }
+
+  if (logsViewClientsBtn) {
+    logsViewClientsBtn.addEventListener('click', () => {
+      mcpLogsState.viewMode = 'clients';
+      mcpLogsState.offset = 0;
+      loadMcpLogsTable();
+    });
+  }
+
+  if (logsPageSizeSelect) {
+    logsPageSizeSelect.addEventListener('change', () => {
+      const val = parseInt(logsPageSizeSelect.value, 10);
+      mcpLogsState.limit = Number.isNaN(val) ? 50 : val;
+      mcpLogsState.offset = 0;
+      loadMcpLogsTable();
+    });
+  }
 
   // Table filter controls
   let logsSearchTimer = null;
@@ -1736,24 +1993,33 @@ document.addEventListener('DOMContentLoaded', () => {
     logsSearchTimer = setTimeout(() => {
       mcpLogsState.offset = 0;
       loadMcpLogsTable();
+      loadMcpGeoMap();
     }, 250);
   });
 
   logsToolFilter.addEventListener('change', () => {
     mcpLogsState.offset = 0;
     loadMcpLogsTable();
+    loadMcpGeoMap();
   });
 
   logsStatusFilter.addEventListener('change', () => {
     mcpLogsState.offset = 0;
     loadMcpLogsTable();
+    loadMcpGeoMap();
   });
 
   logsClearDateBtn.addEventListener('click', () => {
-    mcpLogsState.filterDate = null;
+    if (mcpLogsState.filterHour !== null) {
+      mcpLogsState.filterHour = null;
+    } else {
+      mcpLogsState.filterDate = null;
+    }
     mcpLogsState.offset = 0;
     updateChartControlUI();
+    if (mcpLogsState.lastStats) renderMcpChart(mcpLogsState.lastStats);
     loadMcpLogsTable();
+    loadMcpGeoMap();
   });
 
   logsRefreshBtn.addEventListener('click', () => {

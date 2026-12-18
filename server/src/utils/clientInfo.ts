@@ -1,4 +1,5 @@
 import express from 'express';
+import geoip from 'geoip-lite';
 
 export interface ClientMetadata {
   clientIp?: string | null;
@@ -12,6 +13,8 @@ export interface ClientMetadata {
   country?: string | null;
   region?: string | null;
   city?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
   secChUa?: string | null;
   secChUaPlatform?: string | null;
   secChUaMobile?: string | null;
@@ -20,6 +23,37 @@ export interface ClientMetadata {
   clientVersion?: string | null;
   clientCapabilities?: Record<string, unknown> | null;
 }
+
+export interface IpGeoInfo {
+  country: string | null;
+  region: string | null;
+  city: string | null;
+  timezone: string | null;
+  latitude: number | null;
+  longitude: number | null;
+}
+
+export const lookupIpGeo = (ip?: string | null): IpGeoInfo | null => {
+  if (!ip) return null;
+  const clean = ip.startsWith('::ffff:') ? ip.slice(7).trim() : ip.trim();
+  if (!clean || clean === '127.0.0.1' || clean === '::1') return null;
+  try {
+    const geo = geoip.lookup(clean);
+    if (!geo) return null;
+    const lat = Array.isArray(geo.ll) && Number.isFinite(geo.ll[0]) ? geo.ll[0] : null;
+    const lon = Array.isArray(geo.ll) && Number.isFinite(geo.ll[1]) ? geo.ll[1] : null;
+    return {
+      country: geo.country || null,
+      region: geo.region || null,
+      city: geo.city || null,
+      timezone: geo.timezone || null,
+      latitude: lat,
+      longitude: lon,
+    };
+  } catch {
+    return null;
+  }
+};
 
 const getHeaderString = (req: express.Request, name: string): string | null => {
   const val = req.headers[name.toLowerCase()];
@@ -101,6 +135,36 @@ export const extractHttpClientMetadata = (req: express.Request): ClientMetadata 
     getHeaderString(req, 'cloudfront-viewer-city') ||
     null;
 
+  const parseCoord = (raw: string | null): number | null => {
+    if (!raw) return null;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  let latitude =
+    parseCoord(getHeaderString(req, 'cf-iplatitude')) ??
+    parseCoord(getHeaderString(req, 'x-vercel-ip-latitude'));
+  let longitude =
+    parseCoord(getHeaderString(req, 'cf-iplongitude')) ??
+    parseCoord(getHeaderString(req, 'x-vercel-ip-longitude'));
+
+  let resolvedTimezone = timezone;
+  let resolvedCountry = country;
+  let resolvedRegion = region;
+  let resolvedCity = city;
+
+  if (!resolvedCountry || !resolvedTimezone || latitude === null || longitude === null) {
+    const geo = lookupIpGeo(clientIp);
+    if (geo) {
+      if (!resolvedTimezone && geo.timezone) resolvedTimezone = geo.timezone;
+      if (!resolvedCountry && geo.country) resolvedCountry = geo.country;
+      if (!resolvedRegion && geo.region) resolvedRegion = geo.region;
+      if (!resolvedCity && geo.city) resolvedCity = geo.city;
+      if (latitude === null && geo.latitude !== null) latitude = geo.latitude;
+      if (longitude === null && geo.longitude !== null) longitude = geo.longitude;
+    }
+  }
+
   const meta: ClientMetadata = {
     clientIp,
     userAgent,
@@ -108,10 +172,12 @@ export const extractHttpClientMetadata = (req: express.Request): ClientMetadata 
     origin,
     referer,
     host,
-    timezone,
-    country,
-    region,
-    city,
+    timezone: resolvedTimezone,
+    country: resolvedCountry,
+    region: resolvedRegion,
+    city: resolvedCity,
+    latitude,
+    longitude,
     secChUa,
     secChUaPlatform,
     secChUaMobile,

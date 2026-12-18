@@ -11,6 +11,9 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
   <!-- Lucide Icons -->
   <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Leaflet Map (for MCP Access Geo Map) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <!-- Custom Styling -->
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -492,10 +495,32 @@
           </div>
         </div>
 
+        <!-- Geographic Access Map Card -->
+        <div class="mcp-chart-card mcp-map-card">
+          <div class="mcp-chart-header" style="margin-bottom: 12px;">
+            <div>
+              <h2>Access Regions Map</h2>
+              <p class="mcp-chart-subtitle" id="mcp-map-subtitle">Geographic distribution of MCP calls for the selected time range — larger bubbles indicate more calls</p>
+            </div>
+            <div class="mcp-map-summary" id="mcp-map-summary">0 mapped calls</div>
+          </div>
+          <div class="mcp-map-layout">
+            <div id="mcp-geo-map" class="mcp-geo-map"></div>
+            <div class="mcp-top-regions" id="mcp-top-regions">
+              <h4>Top Regions</h4>
+              <div id="mcp-top-regions-list" class="mcp-top-regions-list"></div>
+            </div>
+          </div>
+        </div>
+
         <!-- Access Log Table Card -->
         <div class="mcp-logs-card">
           <div class="mcp-logs-toolbar">
             <div class="mcp-logs-filters">
+              <div class="segmented-control" role="group" aria-label="Log view mode">
+                <button type="button" class="seg-btn active" id="logs-view-all">All Calls</button>
+                <button type="button" class="seg-btn" id="logs-view-clients">Group by Client</button>
+              </div>
               <div class="mcp-search-box">
                 <i data-lucide="search"></i>
                 <input type="text" id="logs-search-input" placeholder="Search tool, params, client, IP, timezone...">
@@ -519,7 +544,7 @@
               <div class="active-date-chip hidden" id="logs-date-chip">
                 <i data-lucide="calendar"></i>
                 <span id="logs-date-chip-text"></span>
-                <button type="button" id="logs-clear-date-btn" title="Clear day filter">
+                <button type="button" id="logs-clear-date-btn" title="Clear time filter">
                   <i data-lucide="x"></i>
                 </button>
               </div>
@@ -531,7 +556,8 @@
           </div>
 
           <div class="documents-table-container mcp-logs-table-wrap">
-            <table class="documents-table mcp-logs-table">
+            <!-- All Calls Table -->
+            <table class="documents-table mcp-logs-table" id="mcp-logs-table">
               <thead>
                 <tr>
                   <th>Time</th>
@@ -546,6 +572,25 @@
                 <!-- JS populated -->
               </tbody>
             </table>
+
+            <!-- Grouped by Client Table -->
+            <table class="documents-table mcp-logs-table hidden" id="mcp-clients-table">
+              <thead>
+                <tr>
+                  <th>Client</th>
+                  <th>IP &amp; Location</th>
+                  <th>Calls</th>
+                  <th>Errors</th>
+                  <th>Avg Latency</th>
+                  <th>Top Tool</th>
+                  <th>Last Seen</th>
+                </tr>
+              </thead>
+              <tbody id="mcp-clients-table-body">
+                <!-- JS populated -->
+              </tbody>
+            </table>
+
             <div class="empty-state hidden" id="mcp-logs-empty">
               <i data-lucide="inbox"></i>
               <p>No MCP calls recorded for the selected filters.</p>
@@ -555,6 +600,11 @@
           <div class="mcp-logs-pagination">
             <span class="pagination-info" id="logs-pagination-info">Showing 0 of 0 entries</span>
             <div class="pagination-actions">
+              <select id="logs-page-size" class="page-size-select" aria-label="Rows per page">
+                <option value="25">25 / page</option>
+                <option value="50" selected>50 / page</option>
+                <option value="100">100 / page</option>
+              </select>
               <button type="button" class="btn btn-secondary btn-sm" id="logs-prev-page" disabled>
                 <i data-lucide="chevron-left"></i>
                 <span>Previous</span>
