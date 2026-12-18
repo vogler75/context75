@@ -19,11 +19,11 @@ Clone or copy this repository to the target server and run:
 What `./docker-deploy.sh` does:
 1. If `.env` does not exist yet, copies `.env.docker.example` to `.env` and generates a random `DB_PASSWORD`.
 2. Builds the multi-stage Docker image (`Dockerfile`) and starts:
-   - `context75-db` (`pgvector/pgvector:pg16`) with persistent volume `postgres_data`
-   - `context75-app` (Node 20 Debian slim + local ONNX embedder) with persistent volumes `uploads_data` and `model_cache`
+   - `context75-db` (`pgvector/pgvector:pg18`) storing database files in `./data/postgres`
+   - `context75-app` (Node 20 Debian slim + local ONNX embedder) storing uploads in `./data/uploads` and the ONNX model cache in `./data/model-cache`
 3. Waits for `GET /api/health` to become healthy.
 
-> **First startup note:** On the very first boot, the app downloads the `Xenova/all-MiniLM-L6-v2` ONNX model (~23 MB) into the `model_cache` Docker volume. Subsequent restarts are instant.
+> **First startup note:** On the very first boot, the app downloads the `Xenova/all-MiniLM-L6-v2` ONNX model (~23 MB) into `./data/model-cache`. Subsequent restarts are instant.
 
 ## 3. Migrating Your Existing Data (Database + Uploaded Files)
 

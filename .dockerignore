@@ -3,6 +3,7 @@
 .env
 .env.*
 backups/
+data/
 docs/
 uploads/
 server/node_modules

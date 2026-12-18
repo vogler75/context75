@@ -43,6 +43,8 @@ set +a
 APP_PORT="${APP_PORT:-8010}"
 APP_BIND_IP="${APP_BIND_IP:-127.0.0.1}"
 
+mkdir -p "$SCRIPT_DIR/data/postgres" "$SCRIPT_DIR/data/uploads" "$SCRIPT_DIR/data/model-cache"
+
 echo "[deploy] Building and starting PostgreSQL (pgvector) + Context75 app..."
 "${COMPOSE_CMD[@]}" up -d --build
 
