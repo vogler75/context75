@@ -4,6 +4,8 @@
 .env.*
 backups/
 data/
+database/
+model-cache/
 docs/
 uploads/
 server/node_modules
