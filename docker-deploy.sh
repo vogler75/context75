@@ -41,7 +41,7 @@ source .env
 set +a
 
 APP_PORT="${APP_PORT:-8010}"
-APP_BIND_IP="${APP_BIND_IP:-127.0.0.1}"
+APP_BIND_IP="${APP_BIND_IP:-0.0.0.0}"
 
 mkdir -p "$SCRIPT_DIR/data/postgres" "$SCRIPT_DIR/data/uploads" "$SCRIPT_DIR/data/model-cache"
 
