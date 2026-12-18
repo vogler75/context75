@@ -1,7 +1,7 @@
 services:
   db:
     image: ${PG_IMAGE:-pgvector/pgvector:pg18}
-    container_name: context75-db
+    container_name: ctx-db
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${DB_USER:-context75}
@@ -22,7 +22,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: context75-app
+    container_name: ctx-app
     restart: unless-stopped
     depends_on:
       db:

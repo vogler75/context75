@@ -22,7 +22,7 @@ mkdir -p "$BACKUP_DIR"
 TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
 OUT_FILE="${BACKUP_DIR}/${DB_NAME}-${TIMESTAMP}.sql.gz"
 
-echo "[backup] Dumping PostgreSQL database '${DB_NAME}' from container 'context75-db'..."
+echo "[backup] Dumping PostgreSQL database '${DB_NAME}' from container 'ctx-db'..."
 docker compose exec -T db pg_dump -U "$DB_USER" -d "$DB_NAME" --no-owner --no-acl | gzip > "$OUT_FILE"
 
 echo "[backup] Backup saved to: $OUT_FILE ($(du -h "$OUT_FILE" | cut -f1))"
