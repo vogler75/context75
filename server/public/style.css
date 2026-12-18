@@ -375,6 +375,15 @@ body {
 .stat-icon.blue { background: rgba(59, 130, 246, 0.15); color: var(--accent-blue); }
 .stat-icon.green { background: rgba(16, 185, 129, 0.15); color: var(--accent-green); }
 .stat-icon.amber { background: rgba(245, 158, 11, 0.15); color: var(--accent-amber); }
+.stat-icon.cyan { background: rgba(6, 182, 212, 0.15); color: #22d3ee; }
+
+.stat-card-clickable {
+  cursor: pointer;
+}
+
+.stat-card-clickable:hover {
+  border-color: rgba(34, 211, 238, 0.35);
+}
 
 .stat-details {
   display: flex;
@@ -1060,7 +1069,7 @@ body {
   letter-spacing: 0.5px;
 }
 
-input[type="text"], input[type="number"], select, textarea {
+input[type="text"], input[type="number"], input[type="password"], input[type="email"], select, textarea {
   background-color: rgba(255, 255, 255, 0.02);
   border: 1px solid var(--border-glass);
   border-radius: 8px;
@@ -1353,4 +1362,731 @@ select option {
   width: 32px;
   height: 32px;
   color: var(--primary);
+}
+
+/* ==========================================
+   MCP Logs & Activity Chart
+   ========================================== */
+.mcp-chart-card {
+  background-color: var(--bg-glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border-glass);
+  border-radius: 12px;
+  padding: 22px 24px 18px;
+  margin-bottom: 24px;
+}
+
+.mcp-chart-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.mcp-chart-header h2 {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #fff;
+}
+
+.mcp-chart-subtitle {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+
+.mcp-chart-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.segmented-control {
+  display: inline-flex;
+  background-color: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-glass);
+  border-radius: 8px;
+  padding: 3px;
+  gap: 2px;
+}
+
+.seg-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all var(--transition-speed) ease;
+}
+
+.seg-btn:hover {
+  color: var(--text-main);
+}
+
+.seg-btn.active {
+  background-color: var(--primary-light);
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgba(139, 92, 246, 0.3);
+}
+
+.day-nav-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.date-input {
+  background-color: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-glass);
+  border-radius: 6px;
+  color: var(--text-main);
+  padding: 5px 10px;
+  font-size: 0.8rem;
+  font-family: inherit;
+  outline: none;
+  color-scheme: dark;
+}
+
+.date-input:focus {
+  border-color: var(--primary);
+}
+
+.mcp-kpi-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.mcp-kpi-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background-color: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border-glass);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+}
+
+.mcp-kpi-label {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.mcp-kpi-pill strong {
+  color: #fff;
+  font-weight: 700;
+}
+
+.mcp-kpi-pill strong.text-error {
+  color: var(--accent-red);
+}
+
+.mcp-kpi-retention {
+  margin-left: auto;
+}
+
+.mcp-chart-stage {
+  position: relative;
+  width: 100%;
+  height: 195px;
+}
+
+.mcp-chart-container {
+  width: 100%;
+  height: 100%;
+}
+
+.mcp-chart-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+.chart-grid-line {
+  stroke: rgba(255, 255, 255, 0.07);
+  stroke-dasharray: 3 4;
+}
+
+.chart-axis-label {
+  fill: var(--text-muted);
+  font-size: 11px;
+  font-family: 'Inter', sans-serif;
+}
+
+.chart-value-label {
+  fill: #e2e8f0;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: 'Inter', sans-serif;
+}
+
+.chart-bar-group.clickable {
+  cursor: pointer;
+}
+
+.chart-bar-hit {
+  fill: transparent;
+}
+
+.chart-bar-rect {
+  transition: opacity 0.15s ease, filter 0.15s ease;
+}
+
+.chart-bar-group:hover .chart-bar-rect {
+  filter: brightness(1.18);
+}
+
+.chart-bar-error {
+  fill: var(--accent-red);
+  opacity: 0.85;
+}
+
+.mcp-chart-tooltip {
+  position: absolute;
+  pointer-events: none;
+  background-color: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(139, 92, 246, 0.35);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 0.78rem;
+  color: var(--text-main);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+  z-index: 20;
+  white-space: nowrap;
+  transform: translate(-50%, -100%);
+  margin-top: -8px;
+}
+
+.mcp-chart-tooltip .tt-title {
+  font-weight: 700;
+  margin-bottom: 3px;
+  color: #fff;
+}
+
+.mcp-chart-tooltip .tt-hint {
+  margin-top: 4px;
+  font-size: 0.7rem;
+  color: var(--primary);
+}
+
+/* MCP Logs Table Card */
+.mcp-logs-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mcp-logs-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.mcp-logs-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  flex: 1;
+}
+
+.mcp-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 240px;
+  flex: 1;
+  max-width: 340px;
+}
+
+.mcp-search-box svg {
+  position: absolute;
+  left: 12px;
+  width: 15px;
+  height: 15px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.mcp-search-box input {
+  width: 100%;
+  padding: 9px 12px 9px 36px;
+  font-size: 0.85rem;
+}
+
+.mcp-logs-filters select {
+  padding: 9px 12px;
+  font-size: 0.85rem;
+}
+
+.active-date-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background-color: var(--primary-light);
+  border: 1px solid rgba(139, 92, 246, 0.35);
+  color: #e9d5ff;
+  padding: 5px 10px;
+  border-radius: 16px;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.active-date-chip svg {
+  width: 13px;
+  height: 13px;
+}
+
+.active-date-chip button {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  margin-left: 2px;
+}
+
+.mcp-logs-table-wrap {
+  overflow-x: auto;
+}
+
+.mcp-logs-table th,
+.mcp-logs-table td {
+  padding: 12px 16px;
+  font-size: 0.84rem;
+}
+
+.mcp-logs-table tbody tr {
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.mcp-logs-table tbody tr:hover {
+  background-color: rgba(255, 255, 255, 0.03);
+}
+
+.log-time-cell {
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-family: monospace;
+  font-size: 0.8rem;
+}
+
+.log-method-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.log-method-badge {
+  font-family: monospace;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background-color: rgba(139, 92, 246, 0.14);
+  color: #c4b5fd;
+}
+
+.log-tool-name {
+  font-weight: 600;
+  color: #fff;
+}
+
+.log-params-cell {
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: monospace;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.log-transport-badge {
+  display: inline-block;
+  font-family: monospace;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 4px;
+  text-transform: uppercase;
+  background-color: rgba(59, 130, 246, 0.12);
+  color: #93c5fd;
+}
+
+.log-transport-badge.stdio {
+  background-color: rgba(245, 158, 11, 0.12);
+  color: #fcd34d;
+}
+
+.log-ip-sub {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--text-dark);
+  margin-top: 2px;
+  font-family: monospace;
+}
+
+.log-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 12px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.log-status-badge.ok {
+  background-color: rgba(16, 185, 129, 0.14);
+  color: var(--accent-green);
+}
+
+.log-status-badge.error {
+  background-color: rgba(239, 68, 68, 0.14);
+  color: var(--accent-red);
+}
+
+.mcp-logs-pagination {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 2px;
+}
+
+.pagination-info {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.pagination-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.pagination-actions button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* MCP Log Detail Modal */
+.log-detail-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.log-meta-item {
+  background-color: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border-glass);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.log-meta-item span {
+  display: block;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.log-meta-item strong {
+  font-size: 0.85rem;
+  color: #fff;
+  word-break: break-all;
+}
+
+.log-detail-section {
+  margin-top: 16px;
+}
+
+.log-detail-section h4 {
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.log-detail-pre {
+  background-color: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--border-glass);
+  border-radius: 8px;
+  padding: 14px;
+  font-family: monospace;
+  font-size: 0.8rem;
+  color: #e2e8f0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.log-detail-error {
+  border-color: rgba(239, 68, 68, 0.3);
+  color: #fca5a5;
+}
+
+.form-success {
+  background-color: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  color: var(--accent-green);
+  padding: 12px;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  margin-top: 12px;
+}
+
+/* ==========================================
+   Admin Authentication & Initial Setup Gate
+   ========================================== */
+.auth-screen {
+  min-height: 100vh;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: radial-gradient(circle at top right, rgba(139, 92, 246, 0.14), transparent 45%),
+              radial-gradient(circle at bottom left, rgba(59, 130, 246, 0.12), transparent 45%),
+              var(--bg-primary);
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 430px;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-glass);
+  border-radius: 16px;
+  padding: 32px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.auth-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px 0;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.auth-heading h2 {
+  font-size: 1.3rem;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.auth-heading p {
+  font-size: 0.86rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.auth-footer-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background-color: rgba(59, 130, 246, 0.08);
+  border: 1px solid rgba(59, 130, 246, 0.2);
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.auth-footer-note svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: var(--accent-blue);
+  margin-top: 1px;
+}
+
+.auth-footer-note code {
+  color: #e2e8f0;
+  font-size: 0.76rem;
+}
+
+/* Sidebar Admin Account Box */
+.admin-account-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background-color: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border-glass);
+  padding: 9px 10px;
+  border-radius: 10px;
+  margin-top: 6px;
+}
+
+.admin-account-info {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.admin-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: rgba(139, 92, 246, 0.16);
+  color: var(--primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.admin-avatar svg {
+  width: 15px;
+  height: 15px;
+}
+
+.admin-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.admin-username {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.admin-role-badge {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.admin-account-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.admin-account-actions .btn-icon {
+  padding: 6px;
+}
+
+.admin-account-actions svg {
+  width: 14px;
+  height: 14px;
+}
+
+.log-client-sub {
+  display: block;
+  font-size: 0.74rem;
+  color: #cbd5e1;
+  margin-top: 3px;
+  max-width: 210px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Private Collection Badges & Toggle */
+.badge-private {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background-color: rgba(245, 158, 11, 0.14);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.col-card-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.checkbox-toggle-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background-color: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border-glass);
+  cursor: pointer;
+  margin-top: 6px;
+}
+
+.checkbox-toggle-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.checkbox-toggle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.checkbox-toggle-text strong {
+  font-size: 0.86rem;
+  color: #fff;
+}
+
+.checkbox-toggle-text span {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  line-height: 1.4;
 }

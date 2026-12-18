@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Documentation & MCP Hub — Admin Control Panel</title>
+  <link rel="icon" type="image/png" href="/favicon.png?v=2">
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Custom Styling -->
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="dark-mode">
+  <!-- Admin Authentication / Initial Setup Gate -->
+  <div class="auth-screen" id="auth-screen">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="logo-icon">
+          <i data-lucide="shield-check"></i>
+        </div>
+        <div class="logo-text">
+          <span class="brand-title">DocuMCP</span>
+          <span class="brand-subtitle">Admin Control Panel</span>
+        </div>
+      </div>
+
+      <div id="auth-loading" class="auth-loading">
+        <i data-lucide="loader-2" class="spin"></i>
+        <span>Checking session...</span>
+      </div>
+
+      <!-- Admin Login Form -->
+      <form id="admin-login-form" class="auth-form hidden">
+        <div class="auth-heading">
+          <h2>Admin Sign In</h2>
+          <p>Sign in with your administrator credentials to manage collections and documents.</p>
+        </div>
+        <div class="form-group">
+          <label for="login-username">Username or Email</label>
+          <input type="text" id="login-username" name="username" autocomplete="username" placeholder="admin" required>
+        </div>
+        <div class="form-group">
+          <label for="login-password">Password</label>
+          <input type="password" id="login-password" name="password" autocomplete="current-password" placeholder="Enter your password" required>
+        </div>
+        <div class="form-error hidden" id="login-error"></div>
+        <button type="submit" class="btn btn-primary btn-full" id="login-submit-btn">
+          <i data-lucide="log-in"></i>
+          <span>Sign In</span>
+        </button>
+      </form>
+
+      <!-- Initial Admin Setup Form (only shown when no admin user exists yet) -->
+      <form id="admin-setup-form" class="auth-form hidden">
+        <div class="auth-heading">
+          <h2>Create Admin Account</h2>
+          <p>No administrator account exists yet. Create your initial admin login to secure document management.</p>
+        </div>
+        <div class="form-group">
+          <label for="setup-username">Admin Username</label>
+          <input type="text" id="setup-username" name="username" autocomplete="username" value="admin" placeholder="admin" required pattern="^[a-zA-Z0-9._-]{3,50}$">
+          <span class="field-hint">3–50 characters: letters, numbers, dots, underscores, or hyphens.</span>
+        </div>
+        <div class="form-group">
+          <label for="setup-email">Email (Optional)</label>
+          <input type="email" id="setup-email" name="email" autocomplete="email" placeholder="admin@example.com">
+        </div>
+        <div class="form-group">
+          <label for="setup-password">Password</label>
+          <input type="password" id="setup-password" name="password" autocomplete="new-password" placeholder="Minimum 8 characters" required minlength="8">
+        </div>
+        <div class="form-group">
+          <label for="setup-password-confirm">Confirm Password</label>
+          <input type="password" id="setup-password-confirm" name="passwordConfirm" autocomplete="new-password" placeholder="Re-enter password" required minlength="8">
+        </div>
+        <div class="form-error hidden" id="setup-error"></div>
+        <button type="submit" class="btn btn-primary btn-full" id="setup-submit-btn">
+          <i data-lucide="user-plus"></i>
+          <span>Create Admin & Sign In</span>
+        </button>
+      </form>
+
+      <div class="auth-footer-note">
+        <i data-lucide="info"></i>
+        <span>The MCP endpoint (<code>/api/mcp</code>) remains freely accessible to MCP clients.</span>
+      </div>
+      <a href="/" class="btn btn-secondary btn-full" style="text-decoration: none; justify-content: center;">
+        <i data-lucide="arrow-left"></i>
+        <span>Back to Public Docs Portal</span>
+      </a>
+    </div>
+  </div>
+
+  <div class="app-container hidden" id="app-container">
+    
+    <!-- Sidebar Navigation -->
+    <aside class="sidebar">
+      <div class="logo-area">
+        <div class="logo-icon">
+          <i data-lucide="book-open"></i>
+        </div>
+        <div class="logo-text">
+          <span class="brand-title">DocuMCP</span>
+          <span class="brand-subtitle">Control Panel</span>
+        </div>
+      </div>
+
+      <nav class="nav-links">
+        <button class="nav-btn active" data-tab="overview">
+          <i data-lucide="layout-dashboard"></i>
+          <span>Overview</span>
+        </button>
+        <button class="nav-btn" data-tab="collections">
+          <i data-lucide="folder-git-2"></i>
+          <span>Collections</span>
+        </button>
+        <button class="nav-btn" data-tab="search">
+          <i data-lucide="sparkles"></i>
+          <span>Search Playground</span>
+        </button>
+        <button class="nav-btn" data-tab="mcp-logs">
+          <i data-lucide="activity"></i>
+          <span>MCP Logs</span>
+        </button>
+        <a class="nav-btn" href="/" style="text-decoration: none; margin-top: 8px; border-top: 1px solid var(--border-glass); padding-top: 14px;">
+          <i data-lucide="globe"></i>
+          <span>Public Portal</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="server-status">
+          <div class="status-indicator online" id="health-indicator"></div>
+          <span class="status-text" id="health-text">Checking server...</span>
+        </div>
+        <div class="mcp-badge">
+          <i data-lucide="cpu"></i>
+          <span id="mcp-badge-text">MCP Active</span>
+        </div>
+        <div class="admin-account-box" id="admin-account-box">
+          <div class="admin-account-info">
+            <div class="admin-avatar"><i data-lucide="user-check"></i></div>
+            <div class="admin-meta">
+              <span class="admin-username" id="admin-username-display">admin</span>
+              <span class="admin-role-badge" id="admin-role-display">Admin</span>
+            </div>
+          </div>
+          <div class="admin-account-actions">
+            <button class="btn btn-sm btn-secondary btn-icon" id="open-change-password-btn" title="Change Password">
+              <i data-lucide="key-round"></i>
+            </button>
+            <button class="btn btn-sm btn-secondary btn-icon" id="logout-btn" title="Sign Out">
+              <i data-lucide="log-out"></i>
+            </button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main class="main-content">
+      
+      <!-- Top Header -->
+      <header class="top-header">
+        <h1 id="page-title">Overview</h1>
+        <div class="header-actions">
+          <button class="btn btn-secondary" id="refresh-stats-btn">
+            <i data-lucide="refresh-cw"></i>
+            <span>Refresh Stats</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Tab: Overview -->
+      <section class="tab-content active" id="tab-overview">
+        <!-- Stats Grid -->
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div class="stat-icon purple">
+              <i data-lucide="folder-open"></i>
+            </div>
+            <div class="stat-details">
+              <span class="stat-label">Collections</span>
+              <h3 class="stat-val" id="stat-collections">0</h3>
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-icon blue">
+              <i data-lucide="file-text"></i>
+            </div>
+            <div class="stat-details">
+              <span class="stat-label">Total Documents</span>
+              <h3 class="stat-val" id="stat-documents">0</h3>
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-icon green">
+              <i data-lucide="database"></i>
+            </div>
+            <div class="stat-details">
+              <span class="stat-label">Indexed Chunks</span>
+              <h3 class="stat-val" id="stat-chunks">0</h3>
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-icon amber">
+              <i data-lucide="hard-drive"></i>
+            </div>
+            <div class="stat-details">
+              <span class="stat-label">Raw Storage</span>
+              <h3 class="stat-val" id="stat-storage">0 KB</h3>
+            </div>
+          </div>
+          <div class="stat-card stat-card-clickable" id="stat-card-mcp-calls" title="Open MCP Access Logs">
+            <div class="stat-icon cyan">
+              <i data-lucide="activity"></i>
+            </div>
+            <div class="stat-details">
+              <span class="stat-label">MCP Calls (7d)</span>
+              <h3 class="stat-val" id="stat-mcp-calls">0</h3>
+            </div>
+          </div>
+        </div>
+
+        <!-- Info / Quick Action Panel -->
+        <div class="content-row">
+          <div class="info-card welcome-card">
+            <h2>Welcome to DocuMCP Server Hub!</h2>
+            <p>This admin panel allows you to upload, segment, and index document libraries (PDF and Markdown) directly into your local database. Once processed, you can query documents semantically or connect an external AI assistant (like Cursor or Claude Desktop) using the integrated Model Context Protocol (MCP) server endpoints.</p>
+            <div class="mcp-connect-box">
+              <h4>Active MCP Server Connection URI:</h4>
+              <code id="mcp-connection-uri">/api/mcp</code>
+              <button class="btn btn-icon btn-sm" id="copy-mcp-uri" title="Copy to clipboard">
+                <i data-lucide="copy"></i>
+              </button>
+            </div>
+          </div>
+
+          <div class="info-card stats-subcard">
+            <h3>System Environment</h3>
+            <ul class="env-list">
+              <li>
+                <span class="env-name">Node.js Version</span>
+                <span class="env-val" id="env-node">v20+</span>
+              </li>
+              <li>
+                <span class="env-name">Database</span>
+                <span class="env-val">PostgreSQL (linux5)</span>
+              </li>
+              <li>
+                <span class="env-name">Vector Ext</span>
+                <span class="env-val">Custom PL/pgSQL Similarity</span>
+              </li>
+              <li>
+                <span class="env-name">Local Embedder</span>
+                <span class="env-val">Xenova/all-MiniLM-L6-v2</span>
+              </li>
+              <li>
+                <span class="env-name">Memory RSS</span>
+                <span class="env-val" id="env-memory">0 MB</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab: Collections -->
+      <section class="tab-content" id="tab-collections">
+        <div class="collections-header-bar">
+          <h2>Your Libraries</h2>
+          <button class="btn btn-primary" id="open-create-modal-btn">
+            <i data-lucide="plus"></i>
+            <span>New Collection</span>
+          </button>
+        </div>
+
+        <!-- Grid of collections -->
+        <div class="collections-grid" id="collections-list">
+          <div class="loading-spinner">
+            <i data-lucide="loader-2" class="spin"></i>
+            <span>Loading collections...</span>
+          </div>
+        </div>
+
+        <!-- Detail Subview (hidden by default) -->
+        <div class="collection-detail-view hidden" id="collection-details">
+          <div class="detail-header">
+            <button class="btn-back" id="back-to-collections-btn">
+              <i data-lucide="arrow-left"></i> Back to Collections
+            </button>
+            <div class="detail-title-row">
+              <h2 id="detail-display-name">Collection Name</h2>
+              <span class="badge badge-slug" id="detail-slug">slug-name</span>
+              <span class="badge badge-private hidden" id="detail-private-badge"><i data-lucide="lock" style="width: 12px; height: 12px;"></i> Private</span>
+              <button class="btn btn-icon btn-sm" id="edit-collection-details-btn" title="Edit collection details" style="margin-left: 10px;">
+                <i data-lucide="edit-3"></i>
+              </button>
+            </div>
+            <p id="detail-description">Collection description.</p>
+          </div>
+
+          <!-- Tabs inside Details -->
+          <div class="detail-tabs">
+            <button class="detail-tab-btn active" data-detail-tab="docs">Documents</button>
+            <button class="detail-tab-btn" data-detail-tab="upload">Upload & Ingest</button>
+          </div>
+
+          <!-- Detail Panel: Documents List -->
+          <div class="detail-tab-content active" id="detail-tab-docs">
+            <div class="documents-table-container">
+              <table class="documents-table">
+                <thead>
+                  <tr>
+                    <th>Title</th>
+                    <th>Type</th>
+                    <th>Size</th>
+                    <th>Chunks</th>
+                    <th>Indexed At</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="documents-table-body">
+                  <!-- JS populated -->
+                </tbody>
+              </table>
+              <div class="empty-state hidden" id="docs-empty-state">
+                <i data-lucide="file-warning"></i>
+                <p>No documents uploaded in this collection yet.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Detail Panel: Upload -->
+          <div class="detail-tab-content" id="detail-tab-upload">
+            <div class="upload-container">
+              <div class="upload-zone" id="drop-zone">
+                <i data-lucide="upload-cloud" class="upload-icon"></i>
+                <h3>Drag & drop your files here</h3>
+                <p>Supports Markdown (<code>.md</code>, <code>.mdx</code>), PDF (<code>.pdf</code>), and ZIP archives (<code>.zip</code>)</p>
+                <span>or</span>
+                <input type="file" id="file-input" hidden accept=".md,.mdx,.pdf,.zip">
+                <button class="btn btn-secondary" onclick="document.getElementById('file-input').click()">Browse Files</button>
+              </div>
+
+              <!-- Upload configuration & trigger -->
+              <div class="upload-form hidden" id="upload-form">
+                <div class="form-group">
+                  <label for="upload-title">Document Title (Optional)</label>
+                  <input type="text" id="upload-title" placeholder="Defaults to filename">
+                </div>
+                <div class="selected-file-card">
+                  <i data-lucide="file" class="file-icon"></i>
+                  <div class="file-details">
+                    <span id="selected-file-name">filename.pdf</span>
+                    <span id="selected-file-size">0 KB</span>
+                  </div>
+                  <button class="btn-clear" id="cancel-upload-btn">
+                    <i data-lucide="x"></i>
+                  </button>
+                </div>
+
+                <!-- Process Ingestion Button -->
+                <button class="btn btn-primary btn-full" id="start-ingest-btn">
+                  <i data-lucide="upload-cloud"></i>
+                  <span>Upload & Index Document</span>
+                </button>
+
+                <!-- Processing feedback panel -->
+                <div class="ingest-progress-box hidden" id="ingest-progress-box">
+                  <div class="progress-bar-container">
+                    <div class="progress-bar-fill" id="ingest-progress-fill"></div>
+                  </div>
+                  <div class="progress-status-text" id="ingest-status-text">Processing file... Please do not close this window.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab: Search Sandbox -->
+      <section class="tab-content" id="tab-search">
+        <div class="search-sandbox-card">
+          <h2>Semantic Vector Search Sandbox</h2>
+          <p>Query your vectorized database inside the database engine. Type a query and evaluate what text chunks and matching scores are returned.</p>
+
+          <form id="search-playground-form" class="search-config-form">
+            <div class="search-form-row">
+              <div class="form-group flex-2">
+                <label for="search-collection-select">Target Collection</label>
+                <select id="search-collection-select" required>
+                  <!-- Populated by JS -->
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="search-limit">Max Results</label>
+                <input type="number" id="search-limit" value="5" min="1" max="10">
+              </div>
+              <div class="form-group">
+                <label for="search-similarity">Min Similarity</label>
+                <input type="number" id="search-similarity" value="0.45" step="0.05" min="0" max="1">
+              </div>
+            </div>
+
+            <div class="search-input-row">
+              <input type="text" id="search-query-input" placeholder="Type something to query (e.g. 'how to load page layout data')" required>
+              <button type="submit" class="btn btn-primary" id="search-submit-btn">
+                <i data-lucide="search"></i>
+                <span>Search</span>
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Search Results Panel -->
+        <div class="search-results-section hidden" id="search-results-panel">
+          <div class="results-header">
+            <h3>Search Results</h3>
+            <span class="badge" id="results-count">0 matches found</span>
+          </div>
+
+          <div class="results-container" id="results-list">
+            <!-- Populated via JS -->
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab: MCP Logs & Activity -->
+      <section class="tab-content" id="tab-mcp-logs">
+        <!-- Activity Chart Card -->
+        <div class="mcp-chart-card">
+          <div class="mcp-chart-header">
+            <div>
+              <h2>MCP Access Activity</h2>
+              <p class="mcp-chart-subtitle" id="mcp-chart-subtitle">Last 7 days — click any day bar to zoom into hourly view</p>
+            </div>
+            <div class="mcp-chart-controls">
+              <div class="segmented-control" role="group" aria-label="Chart time granularity">
+                <button type="button" class="seg-btn active" id="chart-mode-days">7 Days</button>
+                <button type="button" class="seg-btn" id="chart-mode-hours">Day (Hourly)</button>
+              </div>
+              <div class="day-nav-controls hidden" id="chart-day-controls">
+                <button type="button" class="btn btn-secondary btn-icon btn-sm" id="chart-prev-day" title="Previous day">
+                  <i data-lucide="chevron-left"></i>
+                </button>
+                <input type="date" id="chart-date-input" class="date-input" aria-label="Select day">
+                <button type="button" class="btn btn-secondary btn-icon btn-sm" id="chart-next-day" title="Next day">
+                  <i data-lucide="chevron-right"></i>
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm" id="chart-back-7d" title="Back to 7-day view">
+                  <i data-lucide="zoom-out"></i>
+                  <span>7d</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="mcp-kpi-strip">
+            <div class="mcp-kpi-pill">
+              <span class="mcp-kpi-label">Calls</span>
+              <strong id="mcp-kpi-total">0</strong>
+            </div>
+            <div class="mcp-kpi-pill">
+              <span class="mcp-kpi-label">Errors</span>
+              <strong id="mcp-kpi-errors" class="text-error">0</strong>
+            </div>
+            <div class="mcp-kpi-pill">
+              <span class="mcp-kpi-label">Avg Latency</span>
+              <strong id="mcp-kpi-latency">0 ms</strong>
+            </div>
+            <div class="mcp-kpi-pill">
+              <span class="mcp-kpi-label">Top Tool</span>
+              <strong id="mcp-kpi-top-tool">—</strong>
+            </div>
+            <div class="mcp-kpi-pill mcp-kpi-retention">
+              <span class="mcp-kpi-label">Retention</span>
+              <strong id="mcp-kpi-retention">7 days</strong>
+            </div>
+          </div>
+
+          <div class="mcp-chart-stage" id="mcp-chart-stage">
+            <div id="mcp-chart-container" class="mcp-chart-container"></div>
+            <div id="mcp-chart-tooltip" class="mcp-chart-tooltip hidden"></div>
+          </div>
+        </div>
+
+        <!-- Access Log Table Card -->
+        <div class="mcp-logs-card">
+          <div class="mcp-logs-toolbar">
+            <div class="mcp-logs-filters">
+              <div class="mcp-search-box">
+                <i data-lucide="search"></i>
+                <input type="text" id="logs-search-input" placeholder="Search tool, params, client, IP, timezone...">
+              </div>
+              <select id="logs-tool-filter" aria-label="Filter by method or tool">
+                <option value="">All Methods / Tools</option>
+                <option value="method:initialize">initialize</option>
+                <option value="tool:search_documentation">search_documentation</option>
+                <option value="tool:list_collections">list_collections</option>
+                <option value="tool:get_document_content">get_document_content</option>
+                <option value="method:tools/list">tools/list</option>
+                <option value="method:resources/list">resources/list</option>
+                <option value="method:resources/read">resources/read</option>
+                <option value="method:resources/templates/list">resources/templates/list</option>
+              </select>
+              <select id="logs-status-filter" aria-label="Filter by status">
+                <option value="">All Statuses</option>
+                <option value="ok">OK</option>
+                <option value="error">Error</option>
+              </select>
+              <div class="active-date-chip hidden" id="logs-date-chip">
+                <i data-lucide="calendar"></i>
+                <span id="logs-date-chip-text"></span>
+                <button type="button" id="logs-clear-date-btn" title="Clear day filter">
+                  <i data-lucide="x"></i>
+                </button>
+              </div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="logs-refresh-btn">
+              <i data-lucide="refresh-cw"></i>
+              <span>Refresh</span>
+            </button>
+          </div>
+
+          <div class="documents-table-container mcp-logs-table-wrap">
+            <table class="documents-table mcp-logs-table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Method / Tool</th>
+                  <th>Parameters / Resource</th>
+                  <th>Client / Transport</th>
+                  <th>Duration</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="mcp-logs-table-body">
+                <!-- JS populated -->
+              </tbody>
+            </table>
+            <div class="empty-state hidden" id="mcp-logs-empty">
+              <i data-lucide="inbox"></i>
+              <p>No MCP calls recorded for the selected filters.</p>
+            </div>
+          </div>
+
+          <div class="mcp-logs-pagination">
+            <span class="pagination-info" id="logs-pagination-info">Showing 0 of 0 entries</span>
+            <div class="pagination-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="logs-prev-page" disabled>
+                <i data-lucide="chevron-left"></i>
+                <span>Previous</span>
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" id="logs-next-page" disabled>
+                <span>Next</span>
+                <i data-lucide="chevron-right"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Create Collection Modal -->
+  <div class="modal-backdrop hidden" id="create-collection-modal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Create New Collection</h3>
+        <button class="btn-close-modal" id="close-create-modal-btn">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <form id="create-collection-form">
+        <div class="modal-body">
+          <div class="form-group">
+            <label for="new-col-display-name">Collection Display Name</label>
+            <input type="text" id="new-col-display-name" placeholder="e.g. Next.js Developer Guides" required>
+          </div>
+          <div class="form-group">
+            <label for="new-col-name">Collection Slug Name</label>
+            <input type="text" id="new-col-name" placeholder="e.g. nextjs-docs" required pattern="^[a-z0-9-_]+$">
+            <span class="field-hint">Lower-case alphanumeric values and hyphens only. Used as URL parameter.</span>
+          </div>
+          <div class="form-group">
+            <label for="new-col-description">Description</label>
+            <textarea id="new-col-description" rows="3" placeholder="Provide a summary of the contents..."></textarea>
+          </div>
+          <label class="checkbox-toggle-row" for="new-col-private">
+            <input type="checkbox" id="new-col-private">
+            <div class="checkbox-toggle-text">
+              <strong>Private Collection</strong>
+              <span>Only visible and accessible via MCP to registered users with a personal access token.</span>
+            </div>
+          </label>
+          <div class="form-error hidden" id="create-col-error"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" id="cancel-create-modal-btn">Cancel</button>
+          <button type="submit" class="btn btn-primary">Create Collection</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Edit Collection Modal -->
+  <div class="modal-backdrop hidden" id="edit-collection-modal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Edit Collection Details</h3>
+        <button class="btn-close-modal" id="close-edit-modal-btn">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <form id="edit-collection-form">
+        <input type="hidden" id="edit-col-id">
+        <div class="modal-body">
+          <div class="form-group">
+            <label for="edit-col-display-name">Collection Display Name</label>
+            <input type="text" id="edit-col-display-name" placeholder="e.g. Next.js Developer Guides" required>
+          </div>
+          <div class="form-group">
+            <label for="edit-col-name">Collection Slug Name</label>
+            <input type="text" id="edit-col-name" placeholder="e.g. nextjs-docs" required pattern="^[a-z0-9-_]+$">
+            <span class="field-hint">Lower-case alphanumeric values and hyphens only. Used as URL parameter.</span>
+          </div>
+          <div class="form-group">
+            <label for="edit-col-description">Description</label>
+            <textarea id="edit-col-description" rows="3" placeholder="Provide a summary of the contents..."></textarea>
+          </div>
+          <label class="checkbox-toggle-row" for="edit-col-private">
+            <input type="checkbox" id="edit-col-private">
+            <div class="checkbox-toggle-text">
+              <strong>Private Collection</strong>
+              <span>Only visible and accessible via MCP to registered users with a personal access token.</span>
+            </div>
+          </label>
+          <div class="form-error hidden" id="edit-col-error"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" id="cancel-edit-modal-btn">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Document Chunks Preview Modal -->
+  <div class="modal-backdrop hidden" id="chunks-preview-modal">
+    <div class="modal-card modal-large">
+      <div class="modal-header">
+        <h3 id="chunks-modal-title">Chunks Explorer</h3>
+        <button class="btn-close-modal" id="close-chunks-modal-btn">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="chunks-explorer-container">
+          <div class="loading-spinner" id="chunks-loading">
+            <i data-lucide="loader-2" class="spin"></i>
+            <span>Loading chunks and vector metadata...</span>
+          </div>
+          <div class="chunks-list hidden" id="chunks-list">
+            <!-- JS Populated -->
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MCP Log Entry Detail Modal -->
+  <div class="modal-backdrop hidden" id="mcp-log-detail-modal">
+    <div class="modal-card modal-large">
+      <div class="modal-header">
+        <h3 id="mcp-log-modal-title">MCP Call Details</h3>
+        <button class="btn-close-modal" id="close-mcp-log-modal-btn">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="log-detail-meta" id="mcp-log-detail-meta"></div>
+        <div class="log-detail-section hidden" id="mcp-log-detail-client-section">
+          <h4>Client &amp; Browser Metadata</h4>
+          <pre class="log-detail-pre" id="mcp-log-detail-client"></pre>
+        </div>
+        <div class="log-detail-section" id="mcp-log-detail-params-section">
+          <h4>Parameters</h4>
+          <pre class="log-detail-pre" id="mcp-log-detail-params"></pre>
+        </div>
+        <div class="log-detail-section hidden" id="mcp-log-detail-error-section">
+          <h4>Error Message</h4>
+          <pre class="log-detail-pre log-detail-error" id="mcp-log-detail-error"></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Change Password Modal -->
+  <div class="modal-backdrop hidden" id="change-password-modal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Change Admin Password</h3>
+        <button class="btn-close-modal" id="close-change-password-modal-btn">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <form id="change-password-form">
+        <div class="modal-body">
+          <div class="form-group">
+            <label for="cp-current-password">Current Password</label>
+            <input type="password" id="cp-current-password" autocomplete="current-password" required>
+          </div>
+          <div class="form-group">
+            <label for="cp-new-password">New Password</label>
+            <input type="password" id="cp-new-password" autocomplete="new-password" minlength="8" placeholder="Minimum 8 characters" required>
+          </div>
+          <div class="form-group">
+            <label for="cp-confirm-password">Confirm New Password</label>
+            <input type="password" id="cp-confirm-password" autocomplete="new-password" minlength="8" required>
+          </div>
+          <div class="form-error hidden" id="change-password-error"></div>
+          <div class="form-success hidden" id="change-password-success"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" id="cancel-change-password-btn">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="submit-change-password-btn">Update Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Custom Scripts -->
+  <script src="/app.js"></script>
+</body>
+</html>

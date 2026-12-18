@@ -10,14 +10,25 @@ import {
   McpError 
 } from "@modelcontextprotocol/sdk/types.js";
 import * as db from "../db/index";
+import { logMcpCall } from "../db/mcpLogs";
 import { generateEmbedding } from "../services/embedder";
+import { ClientMetadata } from "../utils/clientInfo";
+
+export interface McpSessionContext {
+  transport: 'http' | 'stdio';
+  sessionId?: string | null;
+  clientIp?: string | null;
+  clientMeta?: ClientMetadata | null;
+  isSuperuser?: boolean;
+  user?: { id: string; username: string; role: string } | null;
+}
 
 const logMcp = (message: string, ...args: any[]) => {
   console.error(`[MCP] ${message}`, ...args);
 };
 
 // Initialize the MCP Server
-export const createMcpServer = () => {
+export const createMcpServer = (context: McpSessionContext = { transport: 'stdio' }) => {
   const server = new Server({
     name: "documentation-mcp-server",
     version: "1.0.0"
@@ -29,10 +40,73 @@ export const createMcpServer = () => {
     instructions: "Documentation search MCP server for semantic documentation lookup. Perform semantic vector search across specific collections to find relevant text fragments and retrieve document content directly into your LLM context."
   });
 
+  const isSuperuser = (): boolean => {
+    if (context.transport === 'stdio') return true;
+    return Boolean(context.isSuperuser);
+  };
+
+  const canAccessCollection = (isPrivate: boolean, ownerId: string | null): boolean => {
+    if (!isPrivate) return true;
+    if (isSuperuser()) return true;
+    return Boolean(context.user?.id && ownerId && context.user.id === ownerId);
+  };
+
+  const buildLogContext = () => {
+    const clientVer = server.getClientVersion();
+    const meta: ClientMetadata & { authUser?: string | null } = {
+      ...(context.clientMeta || {}),
+    };
+    if (clientVer?.name && !meta.clientName) {
+      meta.clientName = clientVer.name;
+    }
+    if (clientVer?.version && !meta.clientVersion) {
+      meta.clientVersion = clientVer.version;
+    }
+    if (context.user?.username) {
+      meta.authUser = context.user.username;
+    }
+    return {
+      transport: context.transport,
+      sessionId: context.sessionId,
+      clientIp: context.clientIp ?? meta.clientIp ?? null,
+      clientName: meta.clientName ?? null,
+      clientVersion: meta.clientVersion ?? null,
+      userAgent: meta.userAgent ?? null,
+      clientTimezone: meta.timezone ?? null,
+      clientMeta: meta,
+    };
+  };
+
+  server.oninitialized = () => {
+    const clientVer = server.getClientVersion();
+    if (clientVer) {
+      context.clientMeta = {
+        ...(context.clientMeta || {}),
+        clientName: clientVer.name || context.clientMeta?.clientName || null,
+        clientVersion: clientVer.version || context.clientMeta?.clientVersion || null,
+      };
+    }
+    const logCtx = buildLogContext();
+    logMcp(
+      `Client initialized: ${logCtx.clientName || 'unknown'}${logCtx.clientVersion ? `@${logCtx.clientVersion}` : ''} (${context.transport})`
+    );
+    logMcpCall({
+      method: "initialize",
+      params: {
+        clientInfo: clientVer || (logCtx.clientName ? { name: logCtx.clientName, version: logCtx.clientVersion } : null),
+        protocolVersion: context.clientMeta?.mcpProtocolVersion || null,
+      },
+      ...logCtx,
+      status: "ok",
+      durationMs: 0,
+    });
+  };
+
   // Register ListTools request handler
   server.setRequestHandler(ListToolsRequestSchema, async () => {
+    const startTime = Date.now();
     logMcp("Listing tools requested");
-    return {
+    const result = {
       tools: [
         {
           name: "list_collections",
@@ -81,10 +155,18 @@ export const createMcpServer = () => {
         }
       ]
     };
+    logMcpCall({
+      method: "tools/list",
+      ...buildLogContext(),
+      status: "ok",
+      durationMs: Date.now() - startTime
+    });
+    return result;
   });
 
   // Register CallTool request handler
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    const startTime = Date.now();
     const { name, arguments: args } = request.params;
     logMcp(`Calling tool: ${name} with arguments:`, args);
 
@@ -92,14 +174,20 @@ export const createMcpServer = () => {
       let response;
 
       if (name === "list_collections") {
-        const result = await db.query(`
-          SELECT c.id, c.name, c.display_name, c.description, 
+        const superuser = isSuperuser();
+        const userId = context.user?.id ?? null;
+        const result = await db.query(
+          `
+          SELECT c.id, c.name, c.display_name, c.description, c.is_private as "isPrivate",
                  COUNT(d.id)::int as "documentCount"
           FROM collections c
           LEFT JOIN documents d ON d.collection_id = c.id
+          WHERE ($1::boolean = true OR c.is_private = false OR ($2::uuid IS NOT NULL AND c.owner_id = $2::uuid))
           GROUP BY c.id
           ORDER BY c.name ASC
-        `);
+          `,
+          [superuser, userId]
+        );
 
         response = {
           content: [
@@ -117,8 +205,8 @@ export const createMcpServer = () => {
         }
 
         // Resolve collectionId from name
-        const colCheck = await db.query('SELECT id, display_name FROM collections WHERE name = $1', [collectionName]);
-        if (colCheck.rows.length === 0) {
+        const colCheck = await db.query('SELECT id, display_name, is_private, owner_id FROM collections WHERE name = $1', [collectionName]);
+        if (colCheck.rows.length === 0 || !canAccessCollection(Boolean(colCheck.rows[0].is_private), colCheck.rows[0].owner_id)) {
           response = {
             content: [
               {
@@ -184,11 +272,11 @@ export const createMcpServer = () => {
         }
 
         const docResult = await db.query(
-          'SELECT d.title, d.raw_content, c.display_name as "collectionName" FROM documents d JOIN collections c ON c.id = d.collection_id WHERE d.id = $1',
+          'SELECT d.title, d.raw_content, c.display_name as "collectionName", c.is_private as "isPrivate", c.owner_id as "ownerId" FROM documents d JOIN collections c ON c.id = d.collection_id WHERE d.id = $1',
           [documentId]
         );
 
-        if (docResult.rows.length === 0) {
+        if (docResult.rows.length === 0 || !canAccessCollection(Boolean(docResult.rows[0].isPrivate), docResult.rows[0].ownerId)) {
           response = {
             content: [
               {
@@ -215,6 +303,18 @@ export const createMcpServer = () => {
       }
 
       logMcp(`Tool ${name} call succeeded with response status (isError: ${!!response.isError})`);
+      const responseErrorText = response.isError
+        ? response.content?.map((c: any) => c.text).filter(Boolean).join(" ")
+        : null;
+      logMcpCall({
+        method: "tools/call",
+        toolName: name,
+        params: args,
+        ...buildLogContext(),
+        status: response.isError ? "error" : "ok",
+        errorMessage: responseErrorText,
+        durationMs: Date.now() - startTime
+      });
       return response;
 
     } catch (error: any) {
@@ -223,6 +323,15 @@ export const createMcpServer = () => {
       } else {
         logMcp(`Tool execution error [${name}]:`, error);
       }
+      logMcpCall({
+        method: "tools/call",
+        toolName: name,
+        params: args,
+        ...buildLogContext(),
+        status: "error",
+        errorMessage: error?.message || String(error),
+        durationMs: Date.now() - startTime
+      });
       return {
         content: [
           {
@@ -237,13 +346,20 @@ export const createMcpServer = () => {
 
   // Register ListResources request handler
   server.setRequestHandler(ListResourcesRequestSchema, async () => {
+    const startTime = Date.now();
     logMcp("Listing resources requested");
     try {
-      const result = await db.query(`
+      const superuser = isSuperuser();
+      const userId = context.user?.id ?? null;
+      const result = await db.query(
+        `
         SELECT name, display_name, description
         FROM collections
+        WHERE ($1::boolean = true OR is_private = false OR ($2::uuid IS NOT NULL AND owner_id = $2::uuid))
         ORDER BY name ASC
-      `);
+        `,
+        [superuser, userId]
+      );
 
       const resources = result.rows.map((row) => ({
         uri: `collections://${row.name}`,
@@ -253,15 +369,29 @@ export const createMcpServer = () => {
       }));
 
       logMcp(`Found ${resources.length} resources`);
+      logMcpCall({
+        method: "resources/list",
+        ...buildLogContext(),
+        status: "ok",
+        durationMs: Date.now() - startTime
+      });
       return { resources };
-    } catch (error) {
+    } catch (error: any) {
       console.error("Failed to list resources:", error);
+      logMcpCall({
+        method: "resources/list",
+        ...buildLogContext(),
+        status: "error",
+        errorMessage: error?.message || String(error),
+        durationMs: Date.now() - startTime
+      });
       throw error;
     }
   });
 
   // Register ListResourceTemplates request handler
   server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => {
+    const startTime = Date.now();
     logMcp("Listing resource templates requested");
     const templates = [
       {
@@ -271,11 +401,18 @@ export const createMcpServer = () => {
         mimeType: "text/markdown"
       }
     ];
+    logMcpCall({
+      method: "resources/templates/list",
+      ...buildLogContext(),
+      status: "ok",
+      durationMs: Date.now() - startTime
+    });
     return { resourceTemplates: templates };
   });
 
   // Register ReadResource request handler
   server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+    const startTime = Date.now();
     const { uri } = request.params;
     logMcp(`Reading resource: ${uri}`);
 
@@ -285,8 +422,8 @@ export const createMcpServer = () => {
         
         if (pathParts.length === 1) {
           const collectionName = pathParts[0];
-          const colCheck = await db.query('SELECT id, display_name, description FROM collections WHERE name = $1', [collectionName]);
-          if (colCheck.rows.length === 0) {
+          const colCheck = await db.query('SELECT id, display_name, description, is_private, owner_id FROM collections WHERE name = $1', [collectionName]);
+          if (colCheck.rows.length === 0 || !canAccessCollection(Boolean(colCheck.rows[0].is_private), colCheck.rows[0].owner_id)) {
             throw new McpError(ErrorCode.InvalidParams, `Collection '${collectionName}' not found.`);
           }
           const col = colCheck.rows[0];
@@ -307,6 +444,14 @@ export const createMcpServer = () => {
           };
 
           logMcp(`Successfully read collection details for resource ${uri}`);
+          logMcpCall({
+            method: "resources/read",
+            toolName: uri,
+            params: { uri },
+            ...buildLogContext(),
+            status: "ok",
+            durationMs: Date.now() - startTime
+          });
           return {
             contents: [
               {
@@ -321,17 +466,25 @@ export const createMcpServer = () => {
           const documentId = pathParts[2];
 
           const docResult = await db.query(
-            'SELECT d.title, d.raw_content, c.display_name as "collectionName" FROM documents d JOIN collections c ON c.id = d.collection_id WHERE d.id = $1 AND c.name = $2',
+            'SELECT d.title, d.raw_content, c.display_name as "collectionName", c.is_private as "isPrivate", c.owner_id as "ownerId" FROM documents d JOIN collections c ON c.id = d.collection_id WHERE d.id = $1 AND c.name = $2',
             [documentId, collectionName]
           );
 
-          if (docResult.rows.length === 0) {
+          if (docResult.rows.length === 0 || !canAccessCollection(Boolean(docResult.rows[0].isPrivate), docResult.rows[0].ownerId)) {
             throw new McpError(ErrorCode.InvalidParams, `Document '${documentId}' in collection '${collectionName}' not found.`);
           }
 
           const { title, raw_content, collectionName: cName } = docResult.rows[0];
 
           logMcp(`Successfully read document content for resource ${uri}`);
+          logMcpCall({
+            method: "resources/read",
+            toolName: uri,
+            params: { uri },
+            ...buildLogContext(),
+            status: "ok",
+            durationMs: Date.now() - startTime
+          });
           return {
             contents: [
               {
@@ -351,6 +504,15 @@ export const createMcpServer = () => {
       } else {
         logMcp(`Resource read error [${uri}]:`, error);
       }
+      logMcpCall({
+        method: "resources/read",
+        toolName: uri,
+        params: { uri },
+        ...buildLogContext(),
+        status: "error",
+        errorMessage: error?.message || String(error),
+        durationMs: Date.now() - startTime
+      });
       throw error;
     }
   });

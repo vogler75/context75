@@ -1,13 +1,21 @@
-import { Router, Request, Response } from 'express';
+import { Router, Response } from 'express';
 import * as db from '../db';
+import { getPrimaryAdminId } from '../db/users';
+import { AuthenticatedRequest } from '../middleware/auth';
 
 const router = Router();
+
+const isAdminRequest = (req: AuthenticatedRequest): boolean =>
+  Boolean(req.authViaApiToken || req.user?.role === 'admin');
 
 const mapCollection = (row: any) => ({
   id: row.id,
   name: row.name,
   displayName: row.display_name,
   description: row.description,
+  isPrivate: Boolean(row.is_private),
+  ownerId: row.owner_id ?? null,
+  ownerUsername: row.ownerUsername ?? null,
   documentCount: parseInt(row.documentCount || '0'),
   chunkCount: parseInt(row.chunkCount || '0'),
   totalStorageBytes: parseInt(row.totalStorageBytes || '0'),
@@ -17,16 +25,27 @@ const mapCollection = (row: any) => ({
 
 /**
  * GET /api/collections
- * List all documentation collections with count stats.
+ * List documentation collections:
+ * - Admins see all collections (unless `?mine=1` is passed).
+ * - Standard users see only collections they own.
  */
-router.get('/', async (req: Request, res: Response) => {
+router.get('/', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    const admin = isAdminRequest(req);
+    const mineOnly = req.query.mine === '1' || req.query.mine === 'true';
+    const filterByOwner = (!admin || mineOnly) && Boolean(req.user?.id);
+
+    const whereClause = filterByOwner ? 'WHERE c.owner_id = $1' : '';
+    const params = filterByOwner ? [req.user!.id] : [];
+
     const result = await db.query(`
-      SELECT c.*, 
+      SELECT c.*,
+             u.username as "ownerUsername",
              COALESCE(d_stats.doc_count, 0) as "documentCount",
              COALESCE(d_stats.total_size, 0) as "totalStorageBytes",
              COALESCE(ch_stats.chunk_count, 0) as "chunkCount"
       FROM collections c
+      LEFT JOIN users u ON u.id = c.owner_id
       LEFT JOIN (
         SELECT collection_id, COUNT(id) as doc_count, SUM(file_size_bytes) as total_size
         FROM documents
@@ -38,8 +57,9 @@ router.get('/', async (req: Request, res: Response) => {
         JOIN documents d ON d.id = ch.document_id
         GROUP BY d.collection_id
       ) ch_stats ON ch_stats.collection_id = c.id
+      ${whereClause}
       ORDER BY c.created_at DESC
-    `);
+    `, params);
     
     res.json(result.rows.map(mapCollection));
   } catch (error: any) {
@@ -51,17 +71,19 @@ router.get('/', async (req: Request, res: Response) => {
  * GET /api/collections/:id
  * Retrieve details for a single collection by ID or name slug.
  */
-router.get('/:id', async (req: Request, res: Response) => {
+router.get('/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id } = req.params;
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
     
     const queryStr = isUuid
-      ? `SELECT c.*, 
+      ? `SELECT c.*,
+                u.username as "ownerUsername",
                 COALESCE(d_stats.doc_count, 0) as "documentCount",
                 COALESCE(d_stats.total_size, 0) as "totalStorageBytes",
                 COALESCE(ch_stats.chunk_count, 0) as "chunkCount"
          FROM collections c
+         LEFT JOIN users u ON u.id = c.owner_id
          LEFT JOIN (
            SELECT collection_id, COUNT(id) as doc_count, SUM(file_size_bytes) as total_size
            FROM documents
@@ -74,11 +96,13 @@ router.get('/:id', async (req: Request, res: Response) => {
            GROUP BY d.collection_id
          ) ch_stats ON ch_stats.collection_id = c.id
          WHERE c.id = $1`
-      : `SELECT c.*, 
+      : `SELECT c.*,
+                u.username as "ownerUsername",
                 COALESCE(d_stats.doc_count, 0) as "documentCount",
                 COALESCE(d_stats.total_size, 0) as "totalStorageBytes",
                 COALESCE(ch_stats.chunk_count, 0) as "chunkCount"
          FROM collections c
+         LEFT JOIN users u ON u.id = c.owner_id
          LEFT JOIN (
            SELECT collection_id, COUNT(id) as doc_count, SUM(file_size_bytes) as total_size
            FROM documents
@@ -97,8 +121,13 @@ router.get('/:id', async (req: Request, res: Response) => {
     if (result.rows.length === 0) {
       return res.status(404).json({ error: "Collection not found" });
     }
+
+    const row = result.rows[0];
+    if (!isAdminRequest(req) && row.owner_id !== req.user?.id && row.is_private) {
+      return res.status(403).json({ error: "Forbidden: you do not have access to this private collection." });
+    }
     
-    res.json(mapCollection(result.rows[0]));
+    res.json(mapCollection(row));
   } catch (error: any) {
     res.status(500).json({ error: "Failed to fetch collection details", details: error.message });
   }
@@ -106,11 +135,11 @@ router.get('/:id', async (req: Request, res: Response) => {
 
 /**
  * POST /api/collections
- * Create a new documentation collection.
+ * Create a new documentation collection owned by the authenticated user.
  */
-router.post('/', async (req: Request, res: Response) => {
+router.post('/', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { name, displayName, description } = req.body;
+    const { name, displayName, description, isPrivate } = req.body;
 
     if (!name || !displayName) {
       return res.status(400).json({ error: "Missing required fields: 'name' and 'displayName' are required" });
@@ -127,13 +156,21 @@ router.post('/', async (req: Request, res: Response) => {
       return res.status(409).json({ error: `Collection with name '${name}' already exists` });
     }
 
-    const result = await db.query(`
-      INSERT INTO collections (name, display_name, description)
-      VALUES ($1, $2, $3)
-      RETURNING *
-    `, [name, displayName, description || ""]);
+    const ownerId = req.user?.id || (await getPrimaryAdminId());
 
-    res.status(201).json(mapCollection({ ...result.rows[0], documentCount: 0, chunkCount: 0, totalStorageBytes: 0 }));
+    const result = await db.query(`
+      INSERT INTO collections (name, display_name, description, is_private, owner_id)
+      VALUES ($1, $2, $3, $4, $5)
+      RETURNING *
+    `, [name, displayName, description || "", Boolean(isPrivate), ownerId]);
+
+    res.status(201).json(mapCollection({
+      ...result.rows[0],
+      ownerUsername: req.user?.username ?? null,
+      documentCount: 0,
+      chunkCount: 0,
+      totalStorageBytes: 0,
+    }));
   } catch (error: any) {
     res.status(500).json({ error: "Failed to create collection", details: error.message });
   }
@@ -141,23 +178,28 @@ router.post('/', async (req: Request, res: Response) => {
 
 /**
  * PUT /api/collections/:id
- * Update details of a documentation collection.
+ * Update details of a documentation collection (admin or collection owner only).
  */
-router.put('/:id', async (req: Request, res: Response) => {
+router.put('/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const { name, displayName, description } = req.body;
+    const { name, displayName, description, isPrivate } = req.body;
 
     // Verify collection exists
-    const checkExist = await db.query('SELECT name, display_name, description FROM collections WHERE id = $1', [id]);
+    const checkExist = await db.query('SELECT name, display_name, description, is_private, owner_id FROM collections WHERE id = $1', [id]);
     if (checkExist.rows.length === 0) {
       return res.status(404).json({ error: "Collection not found" });
     }
     const current = checkExist.rows[0];
 
+    if (!isAdminRequest(req) && current.owner_id !== req.user?.id) {
+      return res.status(403).json({ error: "Forbidden: you can only edit your own collections." });
+    }
+
     const targetName = name !== undefined ? name.trim() : current.name;
     const targetDisplayName = displayName !== undefined ? displayName.trim() : current.display_name;
     const targetDescription = description !== undefined ? description.trim() : current.description;
+    const targetIsPrivate = isPrivate !== undefined ? Boolean(isPrivate) : Boolean(current.is_private);
 
     if (!targetDisplayName) {
       return res.status(400).json({ error: "Missing required field: 'displayName'" });
@@ -178,10 +220,10 @@ router.put('/:id', async (req: Request, res: Response) => {
 
     const result = await db.query(`
       UPDATE collections
-      SET name = $1, display_name = $2, description = $3, updated_at = CURRENT_TIMESTAMP
-      WHERE id = $4
+      SET name = $1, display_name = $2, description = $3, is_private = $4, updated_at = CURRENT_TIMESTAMP
+      WHERE id = $5
       RETURNING *
-    `, [targetName, targetDisplayName, targetDescription || "", id]);
+    `, [targetName, targetDisplayName, targetDescription || "", targetIsPrivate, id]);
 
     // Fetch counts to keep payload shape consistent
     const counts = await db.query(`
@@ -204,20 +246,24 @@ router.put('/:id', async (req: Request, res: Response) => {
 
 /**
  * DELETE /api/collections/:id
- * Delete a collection and all associated document/vector data.
+ * Delete a collection and all associated document/vector data (admin or collection owner only).
  */
-router.delete('/:id', async (req: Request, res: Response) => {
+router.delete('/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const result = await db.query('DELETE FROM collections WHERE id = $1 RETURNING display_name', [id]);
-    
-    if (result.rows.length === 0) {
+    const check = await db.query('SELECT owner_id, display_name FROM collections WHERE id = $1', [id]);
+    if (check.rows.length === 0) {
       return res.status(404).json({ error: "Collection not found" });
     }
+    if (!isAdminRequest(req) && check.rows[0].owner_id !== req.user?.id) {
+      return res.status(403).json({ error: "Forbidden: you can only delete your own collections." });
+    }
+
+    await db.query('DELETE FROM collections WHERE id = $1', [id]);
 
     res.json({ 
       success: true, 
-      message: `Collection '${result.rows[0].display_name}' and all its vector assets were successfully deleted.` 
+      message: `Collection '${check.rows[0].display_name}' and all its vector assets were successfully deleted.` 
     });
   } catch (error: any) {
     res.status(500).json({ error: "Failed to delete collection", details: error.message });

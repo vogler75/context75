@@ -1,6 +1,7 @@
 node_modules/
 dist/
 uploads/
+backups/
 .env
 .DS_Store
 ._.DS_Store

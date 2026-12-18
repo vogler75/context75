@@ -1,79 +1,25 @@
-// Intercept all fetch requests to automatically add X-API-Token header
+// Intercept all fetch requests to ensure session cookies are sent and redirect to login on 401
 const originalFetch = window.fetch;
-let isPrompting = false;
-let promptPromise = null;
-
-async function promptForToken() {
-  if (isPrompting) {
-    return promptPromise;
-  }
-  
-  isPrompting = true;
-  promptPromise = new Promise((resolve) => {
-    setTimeout(() => {
-      const currentToken = localStorage.getItem('docu_mcp_api_token') || '';
-      const newToken = prompt("This Doc server requires authentication. Please enter your API Token:", currentToken);
-      if (newToken !== null && newToken.trim() !== '') {
-        localStorage.setItem('docu_mcp_api_token', newToken.trim());
-        resolve(newToken.trim());
-      } else {
-        resolve(null);
-      }
-      isPrompting = false;
-      promptPromise = null;
-    }, 50);
-  });
-  
-  return promptPromise;
-}
+let onUnauthorizedCallback = null;
 
 window.fetch = async function (input, init) {
-  const token = localStorage.getItem('docu_mcp_api_token');
-  if (token) {
-    init = init || {};
-    init.headers = init.headers || {};
-    if (init.headers instanceof Headers) {
-      init.headers.set('X-API-Token', token);
-    } else if (Array.isArray(init.headers)) {
-      const index = init.headers.findIndex(h => h[0].toLowerCase() === 'x-api-token');
-      if (index > -1) {
-        init.headers[index][1] = token;
-      } else {
-        init.headers.push(['X-API-Token', token]);
-      }
-    } else {
-      init.headers['X-API-Token'] = token;
-    }
+  init = init || {};
+  if (!init.credentials) {
+    init.credentials = 'same-origin';
   }
-  
+
   const response = await originalFetch(input, init);
-  
-  // If unauthorized, prompt for token and retry (except for health checks)
-  if (response.status === 401 && !input.toString().endsWith('/health')) {
-    const tokenBeforePrompt = localStorage.getItem('docu_mcp_api_token') || '';
-    const newToken = await promptForToken();
-    const currentStoredToken = localStorage.getItem('docu_mcp_api_token') || '';
-    
-    // If the token changed (entered by this prompt or a parallel one), retry
-    if (currentStoredToken && currentStoredToken !== tokenBeforePrompt) {
-      init = init || {};
-      init.headers = init.headers || {};
-      if (init.headers instanceof Headers) {
-        init.headers.set('X-API-Token', currentStoredToken);
-      } else if (Array.isArray(init.headers)) {
-        const index = init.headers.findIndex(h => h[0].toLowerCase() === 'x-api-token');
-        if (index > -1) {
-          init.headers[index][1] = currentStoredToken;
-        } else {
-          init.headers.push(['X-API-Token', currentStoredToken]);
-        }
-      } else {
-        init.headers['X-API-Token'] = currentStoredToken;
-      }
-      return originalFetch(input, init);
-    }
+  const url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+
+  if (
+    response.status === 401 &&
+    !url.includes('/api/auth/') &&
+    !url.endsWith('/health') &&
+    typeof onUnauthorizedCallback === 'function'
+  ) {
+    onUnauthorizedCallback();
   }
-  
+
   return response;
 };
 
@@ -94,6 +40,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const statDocuments = document.getElementById('stat-documents');
   const statChunks = document.getElementById('stat-chunks');
   const statStorage = document.getElementById('stat-storage');
+  const statMcpCalls = document.getElementById('stat-mcp-calls');
+  const statCardMcpCalls = document.getElementById('stat-card-mcp-calls');
 
   // Copy MCP Connection Button
   const copyMcpUriBtn = document.getElementById('copy-mcp-uri');
@@ -104,6 +52,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const backToCollectionsBtn = document.getElementById('back-to-collections-btn');
   const detailDisplayName = document.getElementById('detail-display-name');
   const detailSlug = document.getElementById('detail-slug');
+  const detailPrivateBadge = document.getElementById('detail-private-badge');
   const detailDescription = document.getElementById('detail-description');
 
   // Collection details internal tabs
@@ -143,6 +92,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const editColDisplayName = document.getElementById('edit-col-display-name');
   const editColName = document.getElementById('edit-col-name');
   const editColDescription = document.getElementById('edit-col-description');
+  const editColPrivate = document.getElementById('edit-col-private');
   const editColError = document.getElementById('edit-col-error');
   const closeEditModalBtn = document.getElementById('close-edit-modal-btn');
   const cancelEditModalBtn = document.getElementById('cancel-edit-modal-btn');
@@ -171,21 +121,247 @@ document.addEventListener('DOMContentLoaded', () => {
   // Initialize lucide icons at load
   lucide.createIcons();
 
-  // Handle API token setup button
-  const setTokenBtn = document.getElementById('set-token-btn');
-  if (setTokenBtn) {
-    setTokenBtn.addEventListener('click', () => {
-      const currentToken = localStorage.getItem('docu_mcp_api_token') || '';
-      const newToken = prompt("Enter API Authentication Token (leave blank to clear):", currentToken);
-      if (newToken !== null) {
-        if (newToken.trim() === '') {
-          localStorage.removeItem('docu_mcp_api_token');
-          alert("API Token cleared.");
-        } else {
-          localStorage.setItem('docu_mcp_api_token', newToken.trim());
-          alert("API Token saved!");
+  // Auth & Account elements
+  const authScreen = document.getElementById('auth-screen');
+  const appContainer = document.getElementById('app-container');
+  const authLoading = document.getElementById('auth-loading');
+  const adminLoginForm = document.getElementById('admin-login-form');
+  const loginUsernameInput = document.getElementById('login-username');
+  const loginPasswordInput = document.getElementById('login-password');
+  const loginError = document.getElementById('login-error');
+  const loginSubmitBtn = document.getElementById('login-submit-btn');
+
+  const adminSetupForm = document.getElementById('admin-setup-form');
+  const setupUsernameInput = document.getElementById('setup-username');
+  const setupEmailInput = document.getElementById('setup-email');
+  const setupPasswordInput = document.getElementById('setup-password');
+  const setupPasswordConfirmInput = document.getElementById('setup-password-confirm');
+  const setupError = document.getElementById('setup-error');
+  const setupSubmitBtn = document.getElementById('setup-submit-btn');
+
+  const adminUsernameDisplay = document.getElementById('admin-username-display');
+  const adminRoleDisplay = document.getElementById('admin-role-display');
+  const logoutBtn = document.getElementById('logout-btn');
+  const openChangePasswordBtn = document.getElementById('open-change-password-btn');
+
+  const changePasswordModal = document.getElementById('change-password-modal');
+  const closeChangePasswordModalBtn = document.getElementById('close-change-password-modal-btn');
+  const cancelChangePasswordBtn = document.getElementById('cancel-change-password-btn');
+  const changePasswordForm = document.getElementById('change-password-form');
+  const cpCurrentPassword = document.getElementById('cp-current-password');
+  const cpNewPassword = document.getElementById('cp-new-password');
+  const cpConfirmPassword = document.getElementById('cp-confirm-password');
+  const changePasswordError = document.getElementById('change-password-error');
+  const changePasswordSuccess = document.getElementById('change-password-success');
+
+  let currentAdminUser = null;
+  let healthIntervalId = null;
+
+  function showAuthScreen(needsSetup) {
+    currentAdminUser = null;
+    if (healthIntervalId) {
+      clearInterval(healthIntervalId);
+      healthIntervalId = null;
+    }
+    appContainer.classList.add('hidden');
+    authScreen.classList.remove('hidden');
+    authLoading.classList.add('hidden');
+
+    if (needsSetup) {
+      adminLoginForm.classList.add('hidden');
+      adminSetupForm.classList.remove('hidden');
+      setupError.classList.add('hidden');
+      setTimeout(() => setupUsernameInput && setupUsernameInput.focus(), 50);
+    } else {
+      adminSetupForm.classList.add('hidden');
+      adminLoginForm.classList.remove('hidden');
+      loginError.classList.add('hidden');
+      loginPasswordInput.value = '';
+      setTimeout(() => loginUsernameInput && loginUsernameInput.focus(), 50);
+    }
+    lucide.createIcons();
+  }
+
+  function showDashboard(user) {
+    currentAdminUser = user;
+    if (adminUsernameDisplay) adminUsernameDisplay.innerText = user.username || 'admin';
+    if (adminRoleDisplay) adminRoleDisplay.innerText = user.role === 'admin' ? 'Admin' : user.role;
+
+    authScreen.classList.add('hidden');
+    appContainer.classList.remove('hidden');
+    lucide.createIcons();
+
+    checkHealth();
+    loadStats();
+    if (!healthIntervalId) {
+      healthIntervalId = setInterval(checkHealth, 10000);
+    }
+  }
+
+  onUnauthorizedCallback = () => {
+    if (!authScreen.classList.contains('hidden')) return;
+    showAuthScreen(false);
+  };
+
+  async function initAuthSession() {
+    try {
+      const res = await fetch('/api/auth/me');
+      const data = await res.json();
+      if (data.authenticated && data.user && data.user.role === 'admin') {
+        showDashboard(data.user);
+      } else {
+        showAuthScreen(Boolean(data.needsSetup));
+        if (data.authenticated && data.user && data.user.role !== 'admin') {
+          loginError.innerText = `Signed in as '${data.user.username}' (standard user). Please sign in with an administrator account.`;
+          loginError.classList.remove('hidden');
         }
-        location.reload();
+      }
+    } catch (err) {
+      showAuthScreen(false);
+      loginError.innerText = 'Unable to reach server. Please check that the backend is running.';
+      loginError.classList.remove('hidden');
+    }
+  }
+
+  if (adminLoginForm) {
+    adminLoginForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      loginError.classList.add('hidden');
+      loginSubmitBtn.disabled = true;
+
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: loginUsernameInput.value.trim(),
+            password: loginPasswordInput.value,
+            adminOnly: true,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          loginError.innerText = data.error || 'Login failed.';
+          loginError.classList.remove('hidden');
+        } else {
+          loginPasswordInput.value = '';
+          showDashboard(data.user);
+        }
+      } catch (err) {
+        loginError.innerText = 'Network error while signing in.';
+        loginError.classList.remove('hidden');
+      } finally {
+        loginSubmitBtn.disabled = false;
+      }
+    });
+  }
+
+  if (adminSetupForm) {
+    adminSetupForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      setupError.classList.add('hidden');
+
+      if (setupPasswordInput.value !== setupPasswordConfirmInput.value) {
+        setupError.innerText = 'Passwords do not match.';
+        setupError.classList.remove('hidden');
+        return;
+      }
+
+      setupSubmitBtn.disabled = true;
+      try {
+        const res = await fetch('/api/auth/setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: setupUsernameInput.value.trim(),
+            email: setupEmailInput.value.trim() || null,
+            password: setupPasswordInput.value,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setupError.innerText = data.error || 'Failed to create admin account.';
+          setupError.classList.remove('hidden');
+        } else {
+          setupPasswordInput.value = '';
+          setupPasswordConfirmInput.value = '';
+          showDashboard(data.user);
+        }
+      } catch (err) {
+        setupError.innerText = 'Network error while creating admin account.';
+        setupError.classList.remove('hidden');
+      } finally {
+        setupSubmitBtn.disabled = false;
+      }
+    });
+  }
+
+  if (logoutBtn) {
+    logoutBtn.addEventListener('click', async () => {
+      try {
+        await fetch('/api/auth/logout', { method: 'POST' });
+      } catch {}
+      showAuthScreen(false);
+    });
+  }
+
+  function closeChangePasswordModal() {
+    changePasswordModal.classList.add('hidden');
+    changePasswordForm.reset();
+    changePasswordError.classList.add('hidden');
+    changePasswordSuccess.classList.add('hidden');
+  }
+
+  if (openChangePasswordBtn) {
+    openChangePasswordBtn.addEventListener('click', () => {
+      changePasswordForm.reset();
+      changePasswordError.classList.add('hidden');
+      changePasswordSuccess.classList.add('hidden');
+      changePasswordModal.classList.remove('hidden');
+    });
+  }
+  if (closeChangePasswordModalBtn) closeChangePasswordModalBtn.addEventListener('click', closeChangePasswordModal);
+  if (cancelChangePasswordBtn) cancelChangePasswordBtn.addEventListener('click', closeChangePasswordModal);
+  if (changePasswordModal) {
+    changePasswordModal.addEventListener('click', (e) => {
+      if (e.target === changePasswordModal) closeChangePasswordModal();
+    });
+  }
+
+  if (changePasswordForm) {
+    changePasswordForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      changePasswordError.classList.add('hidden');
+      changePasswordSuccess.classList.add('hidden');
+
+      if (cpNewPassword.value !== cpConfirmPassword.value) {
+        changePasswordError.innerText = 'New passwords do not match.';
+        changePasswordError.classList.remove('hidden');
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/auth/change-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            currentPassword: cpCurrentPassword.value,
+            newPassword: cpNewPassword.value,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          changePasswordError.innerText = data.error || 'Failed to update password.';
+          changePasswordError.classList.remove('hidden');
+        } else {
+          changePasswordSuccess.innerText = 'Password updated successfully.';
+          changePasswordSuccess.classList.remove('hidden');
+          changePasswordForm.reset();
+          setTimeout(closeChangePasswordModal, 1200);
+        }
+      } catch (err) {
+        changePasswordError.innerText = 'Network error while updating password.';
+        changePasswordError.classList.remove('hidden');
       }
     });
   }
@@ -197,7 +373,9 @@ document.addEventListener('DOMContentLoaded', () => {
     mcpConnectionUri.innerText = `${window.location.origin}/api/mcp`;
   }
   if (mcpBadgeText) {
-    mcpBadgeText.innerText = `MCP Active (Port ${window.location.port || '80'})`;
+    const defaultPort = window.location.protocol === 'https:' ? '443' : '80';
+    const portLabel = window.location.port ? `Port ${window.location.port}` : (window.location.protocol === 'https:' ? 'HTTPS' : `Port ${defaultPort}`);
+    mcpBadgeText.innerText = `MCP Active (${portLabel})`;
   }
 
   /* ==========================================
@@ -229,9 +407,18 @@ document.addEventListener('DOMContentLoaded', () => {
         loadCollections();
       } else if (targetTab === 'search') {
         populateSearchSelect();
+      } else if (targetTab === 'mcp-logs') {
+        loadMcpLogsView();
       }
     });
   });
+
+  if (statCardMcpCalls) {
+    statCardMcpCalls.addEventListener('click', () => {
+      const mcpLogsNavBtn = document.querySelector('.nav-btn[data-tab="mcp-logs"]');
+      if (mcpLogsNavBtn) mcpLogsNavBtn.click();
+    });
+  }
 
   // Handle Inner Details Tabs
   detailTabBtns.forEach(btn => {
@@ -284,6 +471,9 @@ document.addEventListener('DOMContentLoaded', () => {
       statCollections.innerText = data.collectionsCount;
       statDocuments.innerText = data.documentsCount;
       statChunks.innerText = data.chunksCount;
+      if (statMcpCalls && typeof data.mcpCallsLast7Days === 'number') {
+        statMcpCalls.innerText = data.mcpCallsLast7Days;
+      }
       
       // Format Storage KB vs MB
       const storageKB = (data.totalStorageBytes / 1024).toFixed(1);
@@ -301,14 +491,16 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  // Set Interval for Health Ping (every 10s)
-  checkHealth();
-  loadStats();
-  setInterval(checkHealth, 10000);
+  // Kick off authentication check (loads dashboard data only after admin login)
+  initAuthSession();
 
   refreshStatsBtn.addEventListener('click', () => {
     checkHealth();
     loadStats();
+    const mcpLogsTab = document.getElementById('tab-mcp-logs');
+    if (mcpLogsTab && mcpLogsTab.classList.contains('active')) {
+      loadMcpLogsView();
+    }
   });
 
   // Copy MCP URI Box
@@ -371,7 +563,10 @@ document.addEventListener('DOMContentLoaded', () => {
         card.innerHTML = `
           <div class="col-card-header">
             <h4 class="col-card-title">${col.displayName}</h4>
-            <span class="col-card-slug">${col.name}</span>
+            <div class="col-card-badges">
+              ${col.isPrivate ? `<span class="badge-private" title="Registered users only"><i data-lucide="lock" style="width: 11px; height: 11px;"></i> Private</span>` : ''}
+              <span class="col-card-slug">${col.name}</span>
+            </div>
           </div>
           <p class="col-card-desc">${col.description || 'No description provided.'}</p>
           <div class="col-card-footer">
@@ -385,6 +580,7 @@ document.addEventListener('DOMContentLoaded', () => {
               <span class="col-stat" title="Total collection storage size">
                 <i data-lucide="hard-drive"></i> ${colSizeStr}
               </span>
+              ${col.ownerUsername ? `<span class="col-stat" title="Collection owner"><i data-lucide="user"></i> ${col.ownerUsername}</span>` : ''}
             </div>
             <div class="col-card-actions">
               <button class="col-btn-edit" title="Edit collection" data-id="${col.id}">
@@ -446,12 +642,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const displayName = document.getElementById('new-col-display-name').value.trim();
     const name = document.getElementById('new-col-name').value.trim().toLowerCase();
     const description = document.getElementById('new-col-description').value.trim();
+    const isPrivate = Boolean(document.getElementById('new-col-private')?.checked);
 
     try {
       const response = await fetch('/api/collections', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, displayName, description })
+        body: JSON.stringify({ name, displayName, description, isPrivate })
       });
 
       const result = await response.json();
@@ -492,6 +689,7 @@ document.addEventListener('DOMContentLoaded', () => {
     editColDisplayName.value = col.displayName;
     editColName.value = col.name;
     editColDescription.value = col.description || '';
+    if (editColPrivate) editColPrivate.checked = Boolean(col.isPrivate);
     editCollectionModal.classList.remove('hidden');
     editColError.classList.add('hidden');
   };
@@ -518,12 +716,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const displayName = editColDisplayName.value.trim();
     const name = editColName.value.trim().toLowerCase();
     const description = editColDescription.value.trim();
+    const isPrivate = Boolean(editColPrivate?.checked);
 
     try {
       const response = await fetch(`/api/collections/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, displayName, description })
+        body: JSON.stringify({ name, displayName, description, isPrivate })
       });
 
       const result = await response.json();
@@ -536,6 +735,7 @@ document.addEventListener('DOMContentLoaded', () => {
           activeCollection = result;
           detailDisplayName.innerText = result.displayName;
           detailSlug.innerText = result.name;
+          if (detailPrivateBadge) detailPrivateBadge.classList.toggle('hidden', !result.isPrivate);
           detailDescription.innerText = result.description || 'No description provided.';
         }
         
@@ -563,6 +763,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Populate Details info
     detailDisplayName.innerText = col.displayName;
     detailSlug.innerText = col.name;
+    if (detailPrivateBadge) detailPrivateBadge.classList.toggle('hidden', !col.isPrivate);
     detailDescription.innerText = col.description || 'No description provided.';
 
     // Default to Documents Tab
@@ -1067,6 +1268,518 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch (err) {
       resultsList.innerHTML = '<div class="form-error">Network request to search endpoint failed.</div>';
     }
+  });
+
+  /* ==========================================
+     MCP Access Logs & Activity Chart
+     ========================================== */
+  const chartModeDaysBtn = document.getElementById('chart-mode-days');
+  const chartModeHoursBtn = document.getElementById('chart-mode-hours');
+  const chartDayControls = document.getElementById('chart-day-controls');
+  const chartPrevDayBtn = document.getElementById('chart-prev-day');
+  const chartNextDayBtn = document.getElementById('chart-next-day');
+  const chartBack7dBtn = document.getElementById('chart-back-7d');
+  const chartDateInput = document.getElementById('chart-date-input');
+  const chartSubtitle = document.getElementById('mcp-chart-subtitle');
+  const chartContainer = document.getElementById('mcp-chart-container');
+  const chartTooltip = document.getElementById('mcp-chart-tooltip');
+
+  const kpiTotal = document.getElementById('mcp-kpi-total');
+  const kpiErrors = document.getElementById('mcp-kpi-errors');
+  const kpiLatency = document.getElementById('mcp-kpi-latency');
+  const kpiTopTool = document.getElementById('mcp-kpi-top-tool');
+  const kpiRetention = document.getElementById('mcp-kpi-retention');
+
+  const logsSearchInput = document.getElementById('logs-search-input');
+  const logsToolFilter = document.getElementById('logs-tool-filter');
+  const logsStatusFilter = document.getElementById('logs-status-filter');
+  const logsDateChip = document.getElementById('logs-date-chip');
+  const logsDateChipText = document.getElementById('logs-date-chip-text');
+  const logsClearDateBtn = document.getElementById('logs-clear-date-btn');
+  const logsRefreshBtn = document.getElementById('logs-refresh-btn');
+  const logsTableBody = document.getElementById('mcp-logs-table-body');
+  const logsEmptyState = document.getElementById('mcp-logs-empty');
+  const logsPaginationInfo = document.getElementById('logs-pagination-info');
+  const logsPrevPageBtn = document.getElementById('logs-prev-page');
+  const logsNextPageBtn = document.getElementById('logs-next-page');
+
+  const logDetailModal = document.getElementById('mcp-log-detail-modal');
+  const closeLogDetailModalBtn = document.getElementById('close-mcp-log-modal-btn');
+  const logDetailModalTitle = document.getElementById('mcp-log-modal-title');
+  const logDetailMeta = document.getElementById('mcp-log-detail-meta');
+  const logDetailClientSection = document.getElementById('mcp-log-detail-client-section');
+  const logDetailClient = document.getElementById('mcp-log-detail-client');
+  const logDetailParamsSection = document.getElementById('mcp-log-detail-params-section');
+  const logDetailParams = document.getElementById('mcp-log-detail-params');
+  const logDetailErrorSection = document.getElementById('mcp-log-detail-error-section');
+  const logDetailError = document.getElementById('mcp-log-detail-error');
+
+  function formatLocalYmd(date) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function shiftYmd(ymd, deltaDays) {
+    const [y, m, d] = ymd.split('-').map(Number);
+    const dt = new Date(y, m - 1, d + deltaDays);
+    return formatLocalYmd(dt);
+  }
+
+  function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  const mcpLogsState = {
+    chartMode: 'days', // 'days' | 'hours'
+    selectedDate: formatLocalYmd(new Date()),
+    filterDate: null, // YYYY-MM-DD or null
+    limit: 50,
+    offset: 0,
+    total: 0,
+    lastStats: null
+  };
+
+  if (chartDateInput) {
+    chartDateInput.value = mcpLogsState.selectedDate;
+    chartDateInput.max = formatLocalYmd(new Date());
+  }
+
+  function updateChartControlUI() {
+    const isHours = mcpLogsState.chartMode === 'hours';
+    chartModeDaysBtn.classList.toggle('active', !isHours);
+    chartModeHoursBtn.classList.toggle('active', isHours);
+    chartDayControls.classList.toggle('hidden', !isHours);
+
+    if (isHours) {
+      chartDateInput.value = mcpLogsState.selectedDate;
+      chartSubtitle.innerText = `Hourly breakdown for ${mcpLogsState.selectedDate}`;
+    } else {
+      chartSubtitle.innerText = 'Last 7 days — click any day bar to zoom into hourly view';
+    }
+
+    if (mcpLogsState.filterDate) {
+      logsDateChipText.innerText = mcpLogsState.filterDate;
+      logsDateChip.classList.remove('hidden');
+    } else {
+      logsDateChip.classList.add('hidden');
+    }
+  }
+
+  async function loadMcpLogsView() {
+    updateChartControlUI();
+    await Promise.all([loadMcpChartStats(), loadMcpLogsTable()]);
+  }
+
+  async function loadMcpChartStats() {
+    const tzOffset = new Date().getTimezoneOffset();
+    const params = new URLSearchParams({
+      mode: mcpLogsState.chartMode,
+      days: '7',
+      tzOffset: String(tzOffset)
+    });
+    if (mcpLogsState.chartMode === 'hours') {
+      params.set('date', mcpLogsState.selectedDate);
+    }
+
+    try {
+      const response = await fetch(`/api/mcp-logs/stats?${params.toString()}`);
+      if (!response.ok) throw new Error('Failed to load stats');
+      const data = await response.json();
+      mcpLogsState.lastStats = data;
+
+      kpiTotal.innerText = data.summary.totalCalls;
+      kpiErrors.innerText = data.summary.errorCalls;
+      kpiLatency.innerText = `${data.summary.avgDurationMs} ms`;
+      kpiTopTool.innerText = data.summary.topTool || '—';
+      kpiRetention.innerText = `${data.retentionDays} days`;
+
+      renderMcpChart(data);
+    } catch (err) {
+      chartContainer.innerHTML = '<div class="form-error">Failed to load MCP activity chart.</div>';
+    }
+  }
+
+  function renderMcpChart(data) {
+    const buckets = data.buckets || [];
+    const isDays = data.mode === 'days';
+    const width = Math.max(chartContainer.clientWidth || 720, 320);
+    const height = 195;
+    const padLeft = 36;
+    const padRight = 14;
+    const padTop = 22;
+    const padBottom = 28;
+    const plotW = width - padLeft - padRight;
+    const plotH = height - padTop - padBottom;
+
+    const maxCount = Math.max(1, ...buckets.map(b => b.count));
+    // Compute nice Y-axis max
+    const yTicksCount = 3;
+    const step = Math.max(1, Math.ceil(maxCount / yTicksCount));
+    const yMax = step * yTicksCount;
+
+    let gridSvg = '';
+    for (let i = 0; i <= yTicksCount; i++) {
+      const val = i * step;
+      const y = padTop + plotH - (val / yMax) * plotH;
+      gridSvg += `<line class="chart-grid-line" x1="${padLeft}" y1="${y}" x2="${width - padRight}" y2="${y}" />`;
+      gridSvg += `<text class="chart-axis-label" x="${padLeft - 8}" y="${y + 4}" text-anchor="end">${val}</text>`;
+    }
+
+    const slotW = plotW / Math.max(1, buckets.length);
+    const barW = isDays
+      ? Math.min(54, Math.max(18, slotW * 0.48))
+      : Math.min(22, Math.max(8, slotW * 0.64));
+
+    let barsSvg = '';
+    buckets.forEach((b, idx) => {
+      const cx = padLeft + slotW * idx + slotW / 2;
+      const barX = cx - barW / 2;
+      const barH = b.count > 0 ? Math.max(3, (b.count / yMax) * plotH) : 0;
+      const barY = padTop + plotH - barH;
+      const errH = b.errorCount > 0 ? Math.max(2, (b.errorCount / yMax) * plotH) : 0;
+      const errY = padTop + plotH - errH;
+
+      const showXLabel = isDays || idx % 2 === 0 || idx === buckets.length - 1;
+      const xLabel = isDays ? b.label : b.key;
+
+      barsSvg += `
+        <g class="chart-bar-group ${isDays ? 'clickable' : ''}" data-index="${idx}">
+          <rect class="chart-bar-hit" x="${padLeft + slotW * idx}" y="${padTop}" width="${slotW}" height="${plotH + padBottom}" />
+          ${b.count > 0 ? `
+            <rect class="chart-bar-rect" x="${barX}" y="${barY}" width="${barW}" height="${barH}" rx="4" fill="url(#mcpBarGrad)" />
+          ` : `
+            <rect x="${barX}" y="${padTop + plotH - 2}" width="${barW}" height="2" rx="1" fill="rgba(255,255,255,0.08)" />
+          `}
+          ${b.errorCount > 0 ? `
+            <rect class="chart-bar-error" x="${barX}" y="${errY}" width="${barW}" height="${errH}" rx="2" />
+          ` : ''}
+          ${b.count > 0 && (isDays || b.count === maxCount) ? `
+            <text class="chart-value-label" x="${cx}" y="${Math.max(12, barY - 6)}" text-anchor="middle">${b.count}</text>
+          ` : ''}
+          ${showXLabel ? `
+            <text class="chart-axis-label" x="${cx}" y="${height - 8}" text-anchor="middle">${escapeHtml(xLabel)}</text>
+          ` : ''}
+        </g>
+      `;
+    });
+
+    chartContainer.innerHTML = `
+      <svg class="mcp-chart-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="MCP calls chart">
+        <defs>
+          <linearGradient id="mcpBarGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#8b5cf6" />
+            <stop offset="100%" stop-color="#3b82f6" />
+          </linearGradient>
+        </defs>
+        ${gridSvg}
+        ${barsSvg}
+      </svg>
+    `;
+
+    const groups = chartContainer.querySelectorAll('.chart-bar-group');
+    groups.forEach((group) => {
+      const idx = Number(group.getAttribute('data-index'));
+      const bucket = buckets[idx];
+
+      group.addEventListener('mouseenter', () => {
+        const cx = padLeft + slotW * idx + slotW / 2;
+        const barH = bucket.count > 0 ? Math.max(3, (bucket.count / yMax) * plotH) : 0;
+        const barY = padTop + plotH - barH;
+        const title = isDays ? bucket.key : `${data.date} ${bucket.label}`;
+        const errLine = bucket.errorCount > 0
+          ? ` · <span style="color: var(--accent-red)">${bucket.errorCount} errors</span>`
+          : '';
+        const hint = isDays ? '<div class="tt-hint">Click to zoom into hourly view</div>' : '';
+
+        chartTooltip.innerHTML = `
+          <div class="tt-title">${escapeHtml(title)}</div>
+          <div>${bucket.count} MCP call${bucket.count === 1 ? '' : 's'}${errLine}</div>
+          ${hint}
+        `;
+        chartTooltip.style.left = `${Math.max(70, Math.min(width - 70, cx))}px`;
+        chartTooltip.style.top = `${Math.max(44, barY)}px`;
+        chartTooltip.classList.remove('hidden');
+      });
+
+      group.addEventListener('mouseleave', () => {
+        chartTooltip.classList.add('hidden');
+      });
+
+      if (isDays) {
+        group.addEventListener('click', () => {
+          mcpLogsState.chartMode = 'hours';
+          mcpLogsState.selectedDate = bucket.key;
+          mcpLogsState.filterDate = bucket.key;
+          mcpLogsState.offset = 0;
+          chartTooltip.classList.add('hidden');
+          loadMcpLogsView();
+        });
+      }
+    });
+  }
+
+  async function loadMcpLogsTable() {
+    const tzOffset = new Date().getTimezoneOffset();
+    const params = new URLSearchParams({
+      limit: String(mcpLogsState.limit),
+      offset: String(mcpLogsState.offset),
+      tzOffset: String(tzOffset)
+    });
+
+    const search = logsSearchInput.value.trim();
+    if (search) params.set('search', search);
+
+    const toolVal = logsToolFilter.value;
+    if (toolVal.startsWith('tool:')) {
+      params.set('tool', toolVal.slice(5));
+    } else if (toolVal.startsWith('method:')) {
+      params.set('method', toolVal.slice(7));
+    }
+
+    const status = logsStatusFilter.value;
+    if (status) params.set('status', status);
+
+    if (mcpLogsState.filterDate) {
+      params.set('date', mcpLogsState.filterDate);
+    }
+
+    try {
+      const response = await fetch(`/api/mcp-logs?${params.toString()}`);
+      if (!response.ok) throw new Error('Failed to load logs');
+      const data = await response.json();
+
+      mcpLogsState.total = data.total;
+      const logs = data.logs || [];
+
+      if (logs.length === 0) {
+        logsTableBody.innerHTML = '';
+        logsEmptyState.classList.remove('hidden');
+      } else {
+        logsEmptyState.classList.add('hidden');
+        logsTableBody.innerHTML = '';
+        logs.forEach((entry) => {
+          const tr = document.createElement('tr');
+          const timeStr = new Date(entry.timestamp).toLocaleString();
+          const paramsPreview = entry.errorMessage
+            ? `⚠ ${entry.errorMessage}`
+            : (entry.params || '—');
+
+          const clientLabel = entry.clientName
+            ? `${entry.clientName}${entry.clientVersion ? ` v${entry.clientVersion}` : ''}`
+            : (entry.userAgent || '');
+          const geoParts = [entry.clientIp, entry.clientTimezone || entry.clientMeta?.country].filter(Boolean);
+
+          tr.innerHTML = `
+            <td class="log-time-cell">${escapeHtml(timeStr)}</td>
+            <td>
+              <div class="log-method-cell">
+                <span class="log-method-badge">${escapeHtml(entry.method)}</span>
+                ${entry.toolName ? `<span class="log-tool-name">${escapeHtml(entry.toolName)}</span>` : ''}
+              </div>
+            </td>
+            <td class="log-params-cell" title="${escapeHtml(paramsPreview)}">${escapeHtml(paramsPreview)}</td>
+            <td>
+              <span class="log-transport-badge ${entry.transport === 'stdio' ? 'stdio' : ''}">${escapeHtml(entry.transport)}</span>
+              ${clientLabel ? `<span class="log-client-sub" title="${escapeHtml(clientLabel)}">${escapeHtml(clientLabel)}</span>` : ''}
+              ${geoParts.length > 0 ? `<span class="log-ip-sub">${escapeHtml(geoParts.join(' · '))}</span>` : ''}
+            </td>
+            <td style="white-space: nowrap;">${entry.durationMs} ms</td>
+            <td>
+              <span class="log-status-badge ${entry.status === 'error' ? 'error' : 'ok'}">${escapeHtml(entry.status)}</span>
+            </td>
+          `;
+
+          tr.addEventListener('click', () => openMcpLogDetailModal(entry));
+          logsTableBody.appendChild(tr);
+        });
+      }
+
+      const startIdx = data.total === 0 ? 0 : data.offset + 1;
+      const endIdx = Math.min(data.offset + logs.length, data.total);
+      logsPaginationInfo.innerText = `Showing ${startIdx}–${endIdx} of ${data.total} entries`;
+      logsPrevPageBtn.disabled = data.offset <= 0;
+      logsNextPageBtn.disabled = data.offset + logs.length >= data.total;
+    } catch (err) {
+      logsTableBody.innerHTML = `<tr><td colspan="6" style="color: var(--accent-red); text-align: center;">Failed to load MCP logs.</td></tr>`;
+    }
+  }
+
+  function openMcpLogDetailModal(entry) {
+    logDetailModalTitle.innerText = entry.toolName
+      ? `${entry.method} — ${entry.toolName}`
+      : entry.method;
+
+    const meta = entry.clientMeta || {};
+    const clientDisplay = entry.clientName
+      ? `${entry.clientName}${entry.clientVersion ? ` (${entry.clientVersion})` : ''}`
+      : '—';
+    const locationDisplay = [meta.city, meta.region, meta.country].filter(Boolean).join(', ') || '—';
+
+    logDetailMeta.innerHTML = `
+      <div class="log-meta-item"><span>Timestamp</span><strong>${escapeHtml(new Date(entry.timestamp).toLocaleString())}</strong></div>
+      <div class="log-meta-item"><span>Status</span><strong>${escapeHtml(entry.status.toUpperCase())}</strong></div>
+      <div class="log-meta-item"><span>Duration</span><strong>${entry.durationMs} ms</strong></div>
+      <div class="log-meta-item"><span>Transport</span><strong>${escapeHtml(entry.transport)}</strong></div>
+      <div class="log-meta-item"><span>MCP Client</span><strong>${escapeHtml(clientDisplay)}</strong></div>
+      <div class="log-meta-item"><span>Protocol</span><strong>${escapeHtml(meta.mcpProtocolVersion || '—')}</strong></div>
+      <div class="log-meta-item"><span>Client IP</span><strong>${escapeHtml(entry.clientIp || '—')}</strong></div>
+      <div class="log-meta-item"><span>Timezone</span><strong>${escapeHtml(entry.clientTimezone || meta.timezone || '—')}</strong></div>
+      <div class="log-meta-item"><span>Location</span><strong>${escapeHtml(locationDisplay)}</strong></div>
+      <div class="log-meta-item"><span>Language</span><strong>${escapeHtml(meta.acceptLanguage || '—')}</strong></div>
+      <div class="log-meta-item"><span>User-Agent</span><strong>${escapeHtml(entry.userAgent || meta.userAgent || '—')}</strong></div>
+      <div class="log-meta-item"><span>Session ID</span><strong>${escapeHtml(entry.sessionId || '—')}</strong></div>
+    `;
+
+    if (logDetailClientSection && logDetailClient) {
+      if (meta && Object.keys(meta).length > 0) {
+        logDetailClient.textContent = JSON.stringify(meta, null, 2);
+        logDetailClientSection.classList.remove('hidden');
+      } else {
+        logDetailClientSection.classList.add('hidden');
+      }
+    }
+
+    if (entry.params) {
+      let formatted = entry.params;
+      try {
+        formatted = JSON.stringify(JSON.parse(entry.params), null, 2);
+      } catch {}
+      logDetailParams.textContent = formatted;
+      logDetailParamsSection.classList.remove('hidden');
+    } else {
+      logDetailParams.textContent = '(no parameters)';
+      logDetailParamsSection.classList.remove('hidden');
+    }
+
+    if (entry.errorMessage) {
+      logDetailError.textContent = entry.errorMessage;
+      logDetailErrorSection.classList.remove('hidden');
+    } else {
+      logDetailErrorSection.classList.add('hidden');
+    }
+
+    logDetailModal.classList.remove('hidden');
+  }
+
+  closeLogDetailModalBtn.addEventListener('click', () => {
+    logDetailModal.classList.add('hidden');
+  });
+
+  logDetailModal.addEventListener('click', (e) => {
+    if (e.target === logDetailModal) {
+      logDetailModal.classList.add('hidden');
+    }
+  });
+
+  // Chart mode & date controls
+  chartModeDaysBtn.addEventListener('click', () => {
+    mcpLogsState.chartMode = 'days';
+    mcpLogsState.filterDate = null;
+    mcpLogsState.offset = 0;
+    loadMcpLogsView();
+  });
+
+  chartModeHoursBtn.addEventListener('click', () => {
+    mcpLogsState.chartMode = 'hours';
+    mcpLogsState.filterDate = mcpLogsState.selectedDate;
+    mcpLogsState.offset = 0;
+    loadMcpLogsView();
+  });
+
+  chartBack7dBtn.addEventListener('click', () => {
+    mcpLogsState.chartMode = 'days';
+    mcpLogsState.filterDate = null;
+    mcpLogsState.offset = 0;
+    loadMcpLogsView();
+  });
+
+  chartDateInput.addEventListener('change', () => {
+    if (!chartDateInput.value) return;
+    mcpLogsState.selectedDate = chartDateInput.value;
+    mcpLogsState.filterDate = chartDateInput.value;
+    mcpLogsState.offset = 0;
+    loadMcpLogsView();
+  });
+
+  chartPrevDayBtn.addEventListener('click', () => {
+    mcpLogsState.selectedDate = shiftYmd(mcpLogsState.selectedDate, -1);
+    mcpLogsState.filterDate = mcpLogsState.selectedDate;
+    mcpLogsState.offset = 0;
+    loadMcpLogsView();
+  });
+
+  chartNextDayBtn.addEventListener('click', () => {
+    const today = formatLocalYmd(new Date());
+    const next = shiftYmd(mcpLogsState.selectedDate, 1);
+    if (next <= today) {
+      mcpLogsState.selectedDate = next;
+      mcpLogsState.filterDate = next;
+      mcpLogsState.offset = 0;
+      loadMcpLogsView();
+    }
+  });
+
+  // Table filter controls
+  let logsSearchTimer = null;
+  logsSearchInput.addEventListener('input', () => {
+    clearTimeout(logsSearchTimer);
+    logsSearchTimer = setTimeout(() => {
+      mcpLogsState.offset = 0;
+      loadMcpLogsTable();
+    }, 250);
+  });
+
+  logsToolFilter.addEventListener('change', () => {
+    mcpLogsState.offset = 0;
+    loadMcpLogsTable();
+  });
+
+  logsStatusFilter.addEventListener('change', () => {
+    mcpLogsState.offset = 0;
+    loadMcpLogsTable();
+  });
+
+  logsClearDateBtn.addEventListener('click', () => {
+    mcpLogsState.filterDate = null;
+    mcpLogsState.offset = 0;
+    updateChartControlUI();
+    loadMcpLogsTable();
+  });
+
+  logsRefreshBtn.addEventListener('click', () => {
+    loadMcpLogsView();
+  });
+
+  logsPrevPageBtn.addEventListener('click', () => {
+    mcpLogsState.offset = Math.max(0, mcpLogsState.offset - mcpLogsState.limit);
+    loadMcpLogsTable();
+  });
+
+  logsNextPageBtn.addEventListener('click', () => {
+    if (mcpLogsState.offset + mcpLogsState.limit < mcpLogsState.total) {
+      mcpLogsState.offset += mcpLogsState.limit;
+      loadMcpLogsTable();
+    }
+  });
+
+  // Re-render SVG chart responsively on window resize
+  let chartResizeTimer = null;
+  window.addEventListener('resize', () => {
+    if (!mcpLogsState.lastStats) return;
+    const mcpLogsTab = document.getElementById('tab-mcp-logs');
+    if (!mcpLogsTab || !mcpLogsTab.classList.contains('active')) return;
+    clearTimeout(chartResizeTimer);
+    chartResizeTimer = setTimeout(() => {
+      renderMcpChart(mcpLogsState.lastStats);
+    }, 120);
   });
 
 });

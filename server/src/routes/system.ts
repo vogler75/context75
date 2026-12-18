@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import * as db from '../db';
+import { getMcpCallCountLastDays } from '../db/mcpLogs';
 
 const router = Router();
 
@@ -37,8 +38,8 @@ router.get('/health', async (req: Request, res: Response) => {
       },
       mcpServer: {
         status: "active",
-        transports: ["stdio", "sse"],
-        port: 8011
+        transports: ["stdio", "streamable-http"],
+        port: Number(process.env.PORT || 8010)
       }
     }
   });
@@ -55,11 +56,14 @@ router.get('/stats', async (req: Request, res: Response) => {
     const chunkCount = await db.query('SELECT COUNT(*)::int as count FROM document_chunks');
     const storageSum = await db.query('SELECT COALESCE(SUM(COALESCE(NULLIF(file_size_bytes, 0), octet_length(raw_content), 0)), 0)::bigint as bytes FROM documents');
 
+    const mcpCallsLast7Days = await getMcpCallCountLastDays(7);
+
     res.json({
       collectionsCount: colCount.rows[0].count,
       documentsCount: docCount.rows[0].count,
       chunksCount: chunkCount.rows[0].count,
       totalStorageBytes: parseInt(storageSum.rows[0].bytes),
+      mcpCallsLast7Days,
       memoryUsage: process.memoryUsage(),
       cpuUsage: process.cpuUsage()
     });

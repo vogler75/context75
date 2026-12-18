@@ -1,16 +1,27 @@
-import { Router, Request, Response } from 'express';
+import { Router, Response } from 'express';
 import multer from 'multer';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import AdmZip from 'adm-zip';
 import * as db from '../db';
+import { AuthenticatedRequest } from '../middleware/auth';
 import { parseDocument } from '../services/parser';
 import { chunkText } from '../services/chunker';
 import { generateEmbedding } from '../services/embedder';
 
 const router = Router();
 const upload = multer({ dest: 'uploads/' });
+
+const isAdminRequest = (req: AuthenticatedRequest): boolean =>
+  Boolean(req.authViaApiToken || req.user?.role === 'admin');
+
+const verifyCollectionOwnership = async (req: AuthenticatedRequest, collectionId: string): Promise<'ok' | 'not_found' | 'forbidden'> => {
+  const res = await db.query('SELECT id, owner_id FROM collections WHERE id = $1', [collectionId]);
+  if (res.rows.length === 0) return 'not_found';
+  if (isAdminRequest(req) || res.rows[0].owner_id === req.user?.id) return 'ok';
+  return 'forbidden';
+};
 
 const mapDocument = (row: any) => ({
   id: row.id,
@@ -34,9 +45,13 @@ const mapDocument = (row: any) => ({
  * GET /api/collections/:collectionId/documents
  * List all documents inside a specific collection.
  */
-router.get('/collections/:collectionId/documents', async (req: Request, res: Response) => {
+router.get('/collections/:collectionId/documents', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { collectionId } = req.params;
+    const access = await verifyCollectionOwnership(req, collectionId);
+    if (access === 'not_found') return res.status(404).json({ error: "Collection not found" });
+    if (access === 'forbidden') return res.status(403).json({ error: "Forbidden: you can only manage your own collections." });
+
     const result = await db.query(`
       SELECT d.*, 
              COUNT(ch.id) as "chunkCount"
@@ -57,20 +72,26 @@ router.get('/collections/:collectionId/documents', async (req: Request, res: Res
  * GET /api/documents/:id
  * Retrieve details of a single document.
  */
-router.get('/documents/:id', async (req: Request, res: Response) => {
+router.get('/documents/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id } = req.params;
     const result = await db.query(`
-      SELECT d.*, 
+      SELECT d.*,
+             c.owner_id as "collectionOwnerId",
              COUNT(ch.id) as "chunkCount"
       FROM documents d
+      JOIN collections c ON c.id = d.collection_id
       LEFT JOIN document_chunks ch ON ch.document_id = d.id
       WHERE d.id = $1
-      GROUP BY d.id
+      GROUP BY d.id, c.owner_id
     `, [id]);
 
     if (result.rows.length === 0) {
       return res.status(404).json({ error: "Document not found" });
+    }
+
+    if (!isAdminRequest(req) && result.rows[0].collectionOwnerId !== req.user?.id) {
+      return res.status(403).json({ error: "Forbidden: you can only access documents in your own collections." });
     }
 
     res.json(mapDocument(result.rows[0]));
@@ -83,14 +104,21 @@ router.get('/documents/:id', async (req: Request, res: Response) => {
  * DELETE /api/documents/:id
  * Delete a document, its vector chunks, and remove file from local disk.
  */
-router.delete('/documents/:id', async (req: Request, res: Response) => {
+router.delete('/documents/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id } = req.params;
     
-    // Fetch file path before deleting
-    const docResult = await db.query('SELECT title, file_path FROM documents WHERE id = $1', [id]);
+    // Fetch file path and collection owner before deleting
+    const docResult = await db.query(
+      'SELECT d.title, d.file_path, c.owner_id FROM documents d JOIN collections c ON c.id = d.collection_id WHERE d.id = $1',
+      [id]
+    );
     if (docResult.rows.length === 0) {
       return res.status(404).json({ error: "Document not found" });
+    }
+
+    if (!isAdminRequest(req) && docResult.rows[0].owner_id !== req.user?.id) {
+      return res.status(403).json({ error: "Forbidden: you can only delete documents in your own collections." });
     }
 
     const { title, file_path } = docResult.rows[0];
@@ -204,7 +232,7 @@ const runBackgroundVectorization = async (docId: string, filePath: string, ext: 
  * POST /api/collections/:collectionId/upload
  * Upload a file (Markdown, PDF, or ZIP archive) and trigger background vectorization.
  */
-router.post('/collections/:collectionId/upload', upload.single('file'), async (req: Request, res: Response) => {
+router.post('/collections/:collectionId/upload', upload.single('file'), async (req: AuthenticatedRequest, res: Response) => {
   const { collectionId } = req.params;
   const file = req.file;
   const title = req.body.title;
@@ -219,11 +247,15 @@ router.post('/collections/:collectionId/upload', upload.single('file'), async (r
     return res.status(400).json({ error: "Unsupported file type. Only Markdown (.md, .mdx), PDF (.pdf), and ZIP archives (.zip) are supported." });
   }
 
-  // Check if collection exists
-  const collectionCheck = await db.query('SELECT id FROM collections WHERE id = $1', [collectionId]);
-  if (collectionCheck.rows.length === 0) {
+  // Check if collection exists and user owns it (or is admin)
+  const access = await verifyCollectionOwnership(req, collectionId);
+  if (access === 'not_found') {
     if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
     return res.status(404).json({ error: "Collection not found" });
+  }
+  if (access === 'forbidden') {
+    if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
+    return res.status(403).json({ error: "Forbidden: you can only upload documents to your own collections." });
   }
 
   // Handle ZIP Archives
@@ -380,13 +412,19 @@ router.post('/collections/:collectionId/upload', upload.single('file'), async (r
  * GET /api/documents/:id/chunks
  * List all chunk representations and metadata for a specific document (useful for GUI previewing).
  */
-router.get('/documents/:id/chunks', async (req: Request, res: Response) => {
+router.get('/documents/:id/chunks', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id } = req.params;
     
-    const docResult = await db.query('SELECT id, title FROM documents WHERE id = $1', [id]);
+    const docResult = await db.query(
+      'SELECT d.id, d.title, c.owner_id FROM documents d JOIN collections c ON c.id = d.collection_id WHERE d.id = $1',
+      [id]
+    );
     if (docResult.rows.length === 0) {
       return res.status(404).json({ error: "Document not found" });
+    }
+    if (!isAdminRequest(req) && docResult.rows[0].owner_id !== req.user?.id) {
+      return res.status(403).json({ error: "Forbidden: you can only inspect chunks of your own documents." });
     }
 
     const chunksResult = await db.query(`

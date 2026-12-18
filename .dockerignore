@@ -1,0 +1,17 @@
+.git
+.gitignore
+.env
+.env.*
+backups/
+docs/
+uploads/
+server/node_modules
+server/dist
+server/uploads
+*.log
+.DS_Store
+README.md
+docker-*.sh
+export-data.sh
+import-data.sh
+docker-compose.yml

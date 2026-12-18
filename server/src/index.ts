@@ -13,10 +13,12 @@ if (process.argv.includes('--stdio')) {
   
   const startMcpStdio = async () => {
     const { initDb } = await import('./db/index');
+    const { initMcpLogDb } = await import('./db/mcpLogs');
     const { startStdioMcp } = await import('./mcp/index');
     const { getEmbedder } = await import('./services/embedder');
     try {
       await initDb();
+      await initMcpLogDb();
       await getEmbedder(); // Pre-warm the ONNX embedder model
       await startStdioMcp();
     } catch (err) {
@@ -29,16 +31,24 @@ if (process.argv.includes('--stdio')) {
   // Normal Web/REST mode
   const startApp = async () => {
     const { initDb } = await import('./db/index');
-    const { mcpServer, createMcpServer } = await import('./mcp/index');
+    const { initMcpLogDb } = await import('./db/mcpLogs');
+    const { initUserDb } = await import('./db/users');
+    const { createMcpServer } = await import('./mcp/index');
+    const { apiAuthMiddleware } = await import('./middleware/auth');
+    const { extractHttpClientMetadata } = await import('./utils/clientInfo');
     
     // Import routers
+    const authRouter = (await import('./routes/auth')).default;
+    const publicRouter = (await import('./routes/public')).default;
     const collectionsRouter = (await import('./routes/collections')).default;
     const documentsRouter = (await import('./routes/documents')).default;
     const searchRouter = (await import('./routes/search')).default;
     const systemRouter = (await import('./routes/system')).default;
+    const mcpLogsRouter = (await import('./routes/mcpLogs')).default;
 
     const app = express();
     const PORT = process.env.PORT || 8010;
+    app.set('trust proxy', true);
 
     // Ensure upload directory exists
     const uploadDir = path.join(__dirname, '../uploads');
@@ -51,62 +61,88 @@ if (process.argv.includes('--stdio')) {
     app.use(express.json());
     app.use(express.urlencoded({ extended: true }));
 
-    // Serve raw uploads if front-end needs to display the files directly
-    app.use('/uploads', express.static(uploadDir));
+    // Serve raw uploads only to authenticated admins
+    app.use('/uploads', apiAuthMiddleware, express.static(uploadDir));
 
-    // Serve Admin Dashboard GUI
+    // Serve Public Landing Page, User Account Portal & Admin Dashboard GUI
     const publicDir = path.join(__dirname, '../public');
+    app.get(['/admin', '/admin/'], (req: express.Request, res: express.Response) => {
+      res.sendFile(path.join(publicDir, 'admin.html'));
+    });
+    app.get(['/account', '/account/'], (req: express.Request, res: express.Response) => {
+      res.sendFile(path.join(publicDir, 'account.html'));
+    });
     app.use(express.static(publicDir));
 
-    // Authentication Middleware
-    const authMiddleware = (req: express.Request, res: express.Response, next: express.NextFunction) => {
-      // Bypass health check
-      if (req.path.endsWith('/health') || req.path.endsWith('/health/')) {
-        return next();
-      }
-
-      // Check if it's an MCP connection request
-      const isMcpPath = req.path === '/mcp' || req.path === '/mcp/' || req.path.endsWith('/mcp') || req.path.endsWith('/mcp/');
-      const token = isMcpPath ? process.env.MCP_TOKEN : process.env.API_TOKEN;
-
-      if (!token) {
-        return next();
-      }
-
-      let reqToken = req.headers['authorization'] as string | undefined;
-      if (reqToken && reqToken.startsWith('Bearer ')) {
-        reqToken = reqToken.slice(7).trim();
-      } else {
-        reqToken = (req.headers['x-api-token'] as string) || (req.query.token as string) || (req.query.apiKey as string);
-      }
-
-      if (reqToken === token) {
-        return next();
-      }
-
-      res.status(401).json({
-        error: 'Unauthorized',
-        message: `Invalid or missing ${isMcpPath ? 'MCP' : 'API'} Token.`
-      });
-    };
-
-    app.use('/api', authMiddleware);
+    // Authentication Middleware for REST & MCP API
+    app.use('/api', apiAuthMiddleware);
 
     // Register REST routers
+    app.use('/api/auth', authRouter);
+    app.use('/api/public', publicRouter);
     app.use('/api/collections', collectionsRouter);
     app.use('/api', documentsRouter);
     app.use('/api/search', searchRouter);
+    app.use('/api/mcp-logs', mcpLogsRouter);
     app.use('/api', systemRouter);
 
     // Register MCP Streamable HTTP endpoints
     interface McpSession {
       transport: StreamableHTTPServerTransport;
       server: any;
+      context: {
+        transport: 'http';
+        sessionId?: string | null;
+        clientIp?: string | null;
+        clientMeta?: ReturnType<typeof extractHttpClientMetadata> | null;
+        isSuperuser?: boolean;
+        user?: { id: string; username: string; role: string } | null;
+      };
     }
     const mcpSessions = new Map<string, McpSession>();
 
+    const mergeInitializeMeta = (
+      base: ReturnType<typeof extractHttpClientMetadata>,
+      body: any,
+      existing?: ReturnType<typeof extractHttpClientMetadata> | null
+    ) => {
+      const merged: ReturnType<typeof extractHttpClientMetadata> = {
+        ...(existing || {}),
+        ...Object.fromEntries(
+          Object.entries(base).filter(([, v]) => v !== null && v !== undefined && v !== '')
+        ),
+      };
+
+      const messages = Array.isArray(body) ? body : [body];
+      for (const msg of messages) {
+        if (msg && typeof msg === 'object' && msg.method === 'initialize' && msg.params) {
+          if (msg.params.clientInfo?.name) {
+            merged.clientName = String(msg.params.clientInfo.name);
+          }
+          if (msg.params.clientInfo?.version) {
+            merged.clientVersion = String(msg.params.clientInfo.version);
+          }
+          if (msg.params.protocolVersion) {
+            merged.mcpProtocolVersion = String(msg.params.protocolVersion);
+          }
+          if (msg.params.capabilities && typeof msg.params.capabilities === 'object') {
+            merged.clientCapabilities = msg.params.capabilities;
+          }
+        }
+      }
+
+      return merged;
+    };
+
     const handleMcpRequest = async (req: express.Request, res: express.Response) => {
+      const authReq = req as any;
       const sessionId = req.headers['mcp-session-id'] as string;
+      const reqClientMeta = extractHttpClientMetadata(req);
+      const clientIp = reqClientMeta.clientIp ?? null;
+      const isSuperuser = Boolean(authReq.isMcpSuperuser);
+      const authUser = authReq.user
+        ? { id: authReq.user.id, username: authReq.user.username, role: authReq.user.role }
+        : null;
       let transport: StreamableHTTPServerTransport | undefined;
 
       if (sessionId) {
@@ -122,17 +158,31 @@ if (process.argv.includes('--stdio')) {
           });
           return;
         }
+        session.context.clientIp = clientIp ?? session.context.clientIp;
+        session.context.clientMeta = mergeInitializeMeta(reqClientMeta, req.body, session.context.clientMeta);
+        session.context.isSuperuser = isSuperuser;
+        session.context.user = authUser;
         transport = session.transport;
       } else {
         // Create a new server instance for this session connection
-        const sessionServer = createMcpServer();
+        const initialClientMeta = mergeInitializeMeta(reqClientMeta, req.body, null);
+        const sessionContext: McpSession['context'] = {
+          transport: 'http',
+          sessionId: null,
+          clientIp,
+          clientMeta: initialClientMeta,
+          isSuperuser,
+          user: authUser,
+        };
+        const sessionServer = createMcpServer(sessionContext);
 
         // Create a new transport session for initialization
         transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: () => crypto.randomUUID(),
           onsessioninitialized: (id) => {
+            sessionContext.sessionId = id;
             if (transport) {
-              mcpSessions.set(id, { transport, server: sessionServer });
+              mcpSessions.set(id, { transport, server: sessionServer, context: sessionContext });
             }
           },
           onsessionclosed: (id) => {
@@ -181,6 +231,8 @@ if (process.argv.includes('--stdio')) {
     try {
       // 1. Verify and initialize Database
       await initDb();
+      await initMcpLogDb();
+      await initUserDb();
 
       // Pre-warm the local embedding model
       const { getEmbedder } = await import('./services/embedder');

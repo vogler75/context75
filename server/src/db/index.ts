@@ -40,10 +40,16 @@ export const initDb = async () => {
           name VARCHAR(100) UNIQUE NOT NULL,
           display_name VARCHAR(255) NOT NULL,
           description TEXT,
+          is_private BOOLEAN NOT NULL DEFAULT false,
+          owner_id UUID,
           created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
           updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
     `);
+
+    await client.query(`ALTER TABLE collections ADD COLUMN IF NOT EXISTS is_private BOOLEAN NOT NULL DEFAULT false;`);
+    await client.query(`ALTER TABLE collections ADD COLUMN IF NOT EXISTS owner_id UUID;`);
+    await client.query(`CREATE INDEX IF NOT EXISTS idx_collections_owner_id ON collections(owner_id);`);
 
     await client.query(`
       CREATE TABLE IF NOT EXISTS documents (
