@@ -118,10 +118,20 @@ if [ "$ASSUME_YES" -ne 1 ]; then
   fi
 fi
 
+# Strip unrelated TimescaleDB extension/catalog statements if exported from a TimescaleDB-enabled host
+CLEAN_SQL="$WORK_DIR/database.clean.sql"
+awk '
+  /^COPY _timescaledb_/ { skip_copy=1; next }
+  skip_copy && /^\\\.$/ { skip_copy=0; next }
+  skip_copy { next }
+  /timescaledb/ { next }
+  { print }
+' "$WORK_DIR/database.sql" > "$CLEAN_SQL"
+
 echo "[import] Restoring PostgreSQL database '${DB_NAME}' (${MODE})..."
 if [ "$MODE" = "docker" ]; then
   docker compose exec -T db psql -U "$DB_USER" -d "$DB_NAME" -c "CREATE EXTENSION IF NOT EXISTS vector;" >/dev/null
-  docker compose exec -T db psql -v ON_ERROR_STOP=0 -U "$DB_USER" -d "$DB_NAME" < "$WORK_DIR/database.sql"
+  docker compose exec -T db psql -v ON_ERROR_STOP=0 -U "$DB_USER" -d "$DB_NAME" < "$CLEAN_SQL"
 
   if [ -d "$WORK_DIR/uploads" ]; then
     echo "[import] Restoring uploaded files into Docker volume (/app/uploads)..."
@@ -142,12 +152,12 @@ else
       -e PGPASSWORD="${DB_PASSWORD:-}" \
       "$PG_DOCKER_IMAGE" \
       psql -v ON_ERROR_STOP=0 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
-      < "$WORK_DIR/database.sql"
+      < "$CLEAN_SQL"
   elif command -v psql >/dev/null 2>&1; then
     PGPASSWORD="${DB_PASSWORD:-}" psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
       -c "CREATE EXTENSION IF NOT EXISTS vector;" >/dev/null
     PGPASSWORD="${DB_PASSWORD:-}" psql -v ON_ERROR_STOP=0 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
-      < "$WORK_DIR/database.sql"
+      < "$CLEAN_SQL"
   else
     echo "Error: Neither docker nor psql is installed on this host." >&2
     exit 1

@@ -98,6 +98,7 @@ if [ "$MODE" = "docker" ]; then
   docker compose exec -T db pg_dump \
     -U "$DB_USER" \
     -d "$DB_NAME" \
+    --schema=public \
     --no-owner \
     --no-acl \
     --clean \
@@ -117,6 +118,7 @@ else
         -p "$DB_PORT" \
         -U "$DB_USER" \
         -d "$DB_NAME" \
+        --schema=public \
         --no-owner \
         --no-acl \
         --clean \
@@ -128,6 +130,7 @@ else
       -p "$DB_PORT" \
       -U "$DB_USER" \
       -d "$DB_NAME" \
+      --schema=public \
       --no-owner \
       --no-acl \
       --clean \
