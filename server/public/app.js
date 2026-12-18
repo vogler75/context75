@@ -409,6 +409,8 @@ document.addEventListener('DOMContentLoaded', () => {
         populateSearchSelect();
       } else if (targetTab === 'mcp-logs') {
         loadMcpLogsView();
+      } else if (targetTab === 'users') {
+        loadUsersView();
       }
     });
   });
@@ -1781,5 +1783,323 @@ document.addEventListener('DOMContentLoaded', () => {
       renderMcpChart(mcpLogsState.lastStats);
     }, 120);
   });
+
+  /* ==========================================
+     Users Management (Admin Only)
+     ========================================== */
+  const usersKpiTotal = document.getElementById('users-kpi-total');
+  const usersKpiActive = document.getElementById('users-kpi-active');
+  const usersKpiAdmins = document.getElementById('users-kpi-admins');
+  const usersSearchInput = document.getElementById('users-search-input');
+  const usersRoleFilter = document.getElementById('users-role-filter');
+  const usersStatusFilter = document.getElementById('users-status-filter');
+  const usersRefreshBtn = document.getElementById('users-refresh-btn');
+  const usersTableBody = document.getElementById('users-table-body');
+  const usersEmptyState = document.getElementById('users-empty-state');
+
+  const userColsModal = document.getElementById('user-collections-modal');
+  const closeUserColsModalBtn = document.getElementById('close-user-cols-modal-btn');
+  const userColsModalTitle = document.getElementById('user-cols-modal-title');
+  const userColsModalMeta = document.getElementById('user-cols-modal-meta');
+  const userColsModalList = document.getElementById('user-cols-modal-list');
+
+  const resetPwModal = document.getElementById('reset-user-password-modal');
+  const closeResetPwModalBtn = document.getElementById('close-reset-pw-modal-btn');
+  const cancelResetPwBtn = document.getElementById('cancel-reset-pw-btn');
+  const resetPwModalTitle = document.getElementById('reset-pw-modal-title');
+  const resetPwForm = document.getElementById('reset-user-password-form');
+  const resetPwUserId = document.getElementById('reset-pw-user-id');
+  const resetPwNewPassword = document.getElementById('reset-pw-new-password');
+  const resetPwError = document.getElementById('reset-pw-error');
+  const resetPwSuccess = document.getElementById('reset-pw-success');
+
+  let cachedUsers = [];
+
+  async function loadUsersView() {
+    if (!usersTableBody) return;
+    usersTableBody.innerHTML = '<tr><td colspan="6" style="text-align:center; color: var(--text-muted);">Loading users...</td></tr>';
+    try {
+      const res = await fetch('/api/users');
+      if (!res.ok) throw new Error('Failed to load users');
+      const data = await res.json();
+      cachedUsers = data.users || [];
+
+      if (usersKpiTotal) usersKpiTotal.innerText = data.summary?.totalUsers ?? cachedUsers.length;
+      if (usersKpiActive) usersKpiActive.innerText = data.summary?.activeUsers ?? 0;
+      if (usersKpiAdmins) usersKpiAdmins.innerText = data.summary?.adminUsers ?? 0;
+
+      renderUsersTable();
+    } catch (err) {
+      usersTableBody.innerHTML = '<tr><td colspan="6" style="text-align:center; color: var(--accent-red);">Failed to load users.</td></tr>';
+    }
+  }
+
+  function renderUsersTable() {
+    const q = (usersSearchInput?.value || '').trim().toLowerCase();
+    const roleVal = usersRoleFilter?.value || '';
+    const statusVal = usersStatusFilter?.value || '';
+
+    const filtered = cachedUsers.filter((u) => {
+      if (roleVal && u.role !== roleVal) return false;
+      if (statusVal === 'active' && !u.isActive) return false;
+      if (statusVal === 'disabled' && u.isActive) return false;
+      if (q) {
+        const matchUser =
+          u.username.toLowerCase().includes(q) ||
+          (u.email || '').toLowerCase().includes(q);
+        const matchCol = (u.collections || []).some(
+          (c) => c.displayName.toLowerCase().includes(q) || c.name.toLowerCase().includes(q)
+        );
+        if (!matchUser && !matchCol) return false;
+      }
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      usersTableBody.innerHTML = '';
+      usersEmptyState.classList.remove('hidden');
+      lucide.createIcons();
+      return;
+    }
+
+    usersEmptyState.classList.add('hidden');
+    usersTableBody.innerHTML = '';
+
+    filtered.forEach((u) => {
+      const isSelf = Boolean(currentAdminUser && currentAdminUser.id === u.id);
+      const lastLoginText = u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : 'Never';
+      const joinedText = u.createdAt ? new Date(u.createdAt).toLocaleDateString() : '—';
+      const privNote = u.privateCollectionCount > 0 ? ` (${u.privateCollectionCount} private)` : '';
+
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>
+          <span class="user-cell-primary">${escapeHtml(u.username)}${isSelf ? ' <span style="color: var(--primary); font-size: 0.72rem;">(you)</span>' : ''}</span>
+          <span class="user-cell-sub">${escapeHtml(u.email || 'No email')} · Joined ${escapeHtml(joinedText)}</span>
+        </td>
+        <td>
+          <span class="${u.role === 'admin' ? 'role-badge-admin' : 'role-badge-user'}">${escapeHtml(u.role)}</span>
+        </td>
+        <td>
+          <span class="log-status-badge ${u.isActive ? 'ok' : 'error'}">${u.isActive ? 'Active' : 'Disabled'}</span>
+        </td>
+        <td>
+          <button type="button" class="user-cols-trigger" data-action="view-cols">
+            <i data-lucide="folder-open" style="width: 14px; height: 14px; color: var(--primary);"></i>
+            <span>${u.collectionCount} collection${u.collectionCount === 1 ? '' : 's'}${escapeHtml(privNote)} · ${u.documentCount} doc${u.documentCount === 1 ? '' : 's'}</span>
+          </button>
+        </td>
+        <td style="white-space: nowrap; font-size: 0.82rem; color: var(--text-muted);">${escapeHtml(lastLoginText)}</td>
+        <td>
+          <div class="user-actions-row">
+            <button type="button" class="btn btn-sm btn-secondary btn-icon" data-action="toggle-active" title="${u.isActive ? 'Disable user' : 'Enable user'}" ${isSelf ? 'disabled' : ''}>
+              <i data-lucide="${u.isActive ? 'user-x' : 'user-check'}"></i>
+            </button>
+            <button type="button" class="btn btn-sm btn-secondary btn-icon" data-action="toggle-role" title="${u.role === 'admin' ? 'Demote to user' : 'Promote to admin'}" ${isSelf ? 'disabled' : ''}>
+              <i data-lucide="shield"></i>
+            </button>
+            <button type="button" class="btn btn-sm btn-secondary btn-icon" data-action="reset-pw" title="Reset password">
+              <i data-lucide="key-round"></i>
+            </button>
+            <button type="button" class="btn btn-sm btn-secondary btn-icon" data-action="rotate-token" title="Regenerate user's MCP token">
+              <i data-lucide="refresh-cw"></i>
+            </button>
+            <button type="button" class="btn btn-sm btn-secondary btn-icon" data-action="delete" title="Delete user" style="color: var(--accent-red);" ${isSelf ? 'disabled' : ''}>
+              <i data-lucide="trash-2"></i>
+            </button>
+          </div>
+        </td>
+      `;
+
+      tr.querySelector('[data-action="view-cols"]').addEventListener('click', () => openUserCollectionsModal(u));
+
+      const toggleActiveBtn = tr.querySelector('[data-action="toggle-active"]');
+      if (toggleActiveBtn && !isSelf) {
+        toggleActiveBtn.addEventListener('click', async () => {
+          const actionLabel = u.isActive ? 'disable' : 'enable';
+          if (!confirm(`Are you sure you want to ${actionLabel} user "${u.username}"?`)) return;
+          const res = await fetch(`/api/users/${u.id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ isActive: !u.isActive }),
+          });
+          const data = await res.json();
+          if (!res.ok) alert(data.error || 'Failed to update user.');
+          else loadUsersView();
+        });
+      }
+
+      const toggleRoleBtn = tr.querySelector('[data-action="toggle-role"]');
+      if (toggleRoleBtn && !isSelf) {
+        toggleRoleBtn.addEventListener('click', async () => {
+          const nextRole = u.role === 'admin' ? 'user' : 'admin';
+          if (!confirm(`Change role of "${u.username}" to "${nextRole}"?`)) return;
+          const res = await fetch(`/api/users/${u.id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ role: nextRole }),
+          });
+          const data = await res.json();
+          if (!res.ok) alert(data.error || 'Failed to update user role.');
+          else loadUsersView();
+        });
+      }
+
+      tr.querySelector('[data-action="reset-pw"]').addEventListener('click', () => {
+        resetPwUserId.value = u.id;
+        resetPwModalTitle.innerText = `Reset Password — ${u.username}`;
+        resetPwForm.reset();
+        resetPwError.classList.add('hidden');
+        resetPwSuccess.classList.add('hidden');
+        resetPwModal.classList.remove('hidden');
+        setTimeout(() => resetPwNewPassword.focus(), 50);
+      });
+
+      tr.querySelector('[data-action="rotate-token"]').addEventListener('click', async () => {
+        if (!confirm(`Regenerate MCP access token for "${u.username}"?\nTheir old token will stop working immediately.`)) return;
+        const res = await fetch(`/api/users/${u.id}/regenerate-token`, { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) alert(data.error || 'Failed to regenerate token.');
+        else {
+          alert(`New MCP access token generated for "${u.username}".`);
+          loadUsersView();
+        }
+      });
+
+      const deleteBtn = tr.querySelector('[data-action="delete"]');
+      if (deleteBtn && !isSelf) {
+        deleteBtn.addEventListener('click', async () => {
+          if (!confirm(`Delete user "${u.username}"?`)) return;
+          let deleteCols = false;
+          if (u.collectionCount > 0) {
+            deleteCols = confirm(
+              `User "${u.username}" owns ${u.collectionCount} collection(s).\n\nClick OK to ALSO DELETE their collections and documents.\nClick Cancel to keep their collections (reassigned to your admin account).`
+            );
+          }
+          const res = await fetch(`/api/users/${u.id}?deleteCollections=${deleteCols ? 'true' : 'false'}`, {
+            method: 'DELETE',
+          });
+          const data = await res.json();
+          if (!res.ok) alert(data.error || 'Failed to delete user.');
+          else loadUsersView();
+        });
+      }
+
+      usersTableBody.appendChild(tr);
+    });
+
+    lucide.createIcons();
+  }
+
+  function openUserCollectionsModal(user) {
+    userColsModalTitle.innerText = `Collections Uploaded by ${user.username}`;
+    userColsModalMeta.innerHTML = `
+      <div class="log-meta-item"><span>Username</span><strong>${escapeHtml(user.username)}</strong></div>
+      <div class="log-meta-item"><span>Email</span><strong>${escapeHtml(user.email || '—')}</strong></div>
+      <div class="log-meta-item"><span>Role</span><strong>${escapeHtml(user.role.toUpperCase())}</strong></div>
+      <div class="log-meta-item"><span>Status</span><strong>${user.isActive ? 'ACTIVE' : 'DISABLED'}</strong></div>
+      <div class="log-meta-item"><span>Collections</span><strong>${user.collectionCount} (${user.privateCollectionCount} private)</strong></div>
+      <div class="log-meta-item"><span>Documents</span><strong>${user.documentCount}</strong></div>
+    `;
+
+    const cols = user.collections || [];
+    if (cols.length === 0) {
+      userColsModalList.innerHTML = '<div class="empty-state" style="padding: 28px;"><p>This user has not uploaded any collections yet.</p></div>';
+    } else {
+      userColsModalList.innerHTML = '';
+      cols.forEach((col) => {
+        const sizeKB = ((col.totalStorageBytes || 0) / 1024).toFixed(1);
+        const sizeStr = Number(sizeKB) > 1024 ? `${(Number(sizeKB) / 1024).toFixed(2)} MB` : `${sizeKB} KB`;
+
+        const item = document.createElement('div');
+        item.className = 'user-col-item';
+        item.innerHTML = `
+          <div class="user-col-item-info">
+            <div class="user-col-item-title">
+              <strong>${escapeHtml(col.displayName)}</strong>
+              <span class="col-card-slug">${escapeHtml(col.name)}</span>
+              ${col.isPrivate ? '<span class="badge-private"><i data-lucide="lock" style="width: 11px; height: 11px;"></i> Private</span>' : '<span class="log-status-badge ok">Public</span>'}
+            </div>
+            <div class="user-col-item-meta">
+              ${col.documentCount} doc${col.documentCount === 1 ? '' : 's'} · ${col.chunkCount} chunks · ${sizeStr} · Created ${escapeHtml(new Date(col.createdAt).toLocaleDateString())}
+            </div>
+          </div>
+          <button type="button" class="btn btn-sm btn-secondary open-col-btn">
+            <i data-lucide="external-link"></i>
+            <span>Inspect</span>
+          </button>
+        `;
+        item.querySelector('.open-col-btn').addEventListener('click', () => {
+          userColsModal.classList.add('hidden');
+          const colsNavBtn = document.querySelector('.nav-btn[data-tab="collections"]');
+          if (colsNavBtn) colsNavBtn.click();
+          openCollectionDetails(col);
+        });
+        userColsModalList.appendChild(item);
+      });
+    }
+
+    userColsModal.classList.remove('hidden');
+    lucide.createIcons();
+  }
+
+  if (closeUserColsModalBtn) {
+    closeUserColsModalBtn.addEventListener('click', () => userColsModal.classList.add('hidden'));
+  }
+  if (userColsModal) {
+    userColsModal.addEventListener('click', (e) => {
+      if (e.target === userColsModal) userColsModal.classList.add('hidden');
+    });
+  }
+
+  function closeResetPwModal() {
+    resetPwModal.classList.add('hidden');
+    resetPwForm.reset();
+    resetPwError.classList.add('hidden');
+    resetPwSuccess.classList.add('hidden');
+  }
+  if (closeResetPwModalBtn) closeResetPwModalBtn.addEventListener('click', closeResetPwModal);
+  if (cancelResetPwBtn) cancelResetPwBtn.addEventListener('click', closeResetPwModal);
+  if (resetPwModal) {
+    resetPwModal.addEventListener('click', (e) => {
+      if (e.target === resetPwModal) closeResetPwModal();
+    });
+  }
+
+  if (resetPwForm) {
+    resetPwForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      resetPwError.classList.add('hidden');
+      resetPwSuccess.classList.add('hidden');
+      const uid = resetPwUserId.value;
+      const newPassword = resetPwNewPassword.value;
+
+      try {
+        const res = await fetch(`/api/users/${uid}/reset-password`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ newPassword }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          resetPwError.innerText = data.error || 'Failed to reset password.';
+          resetPwError.classList.remove('hidden');
+        } else {
+          resetPwSuccess.innerText = data.message || 'Password reset successfully.';
+          resetPwSuccess.classList.remove('hidden');
+          resetPwForm.reset();
+          setTimeout(closeResetPwModal, 1200);
+        }
+      } catch {
+        resetPwError.innerText = 'Network error while resetting password.';
+        resetPwError.classList.remove('hidden');
+      }
+    });
+  }
+
+  if (usersSearchInput) usersSearchInput.addEventListener('input', renderUsersTable);
+  if (usersRoleFilter) usersRoleFilter.addEventListener('change', renderUsersTable);
+  if (usersStatusFilter) usersStatusFilter.addEventListener('change', renderUsersTable);
+  if (usersRefreshBtn) usersRefreshBtn.addEventListener('click', loadUsersView);
 
 });

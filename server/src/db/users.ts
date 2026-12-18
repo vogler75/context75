@@ -396,3 +396,185 @@ export const assignOrphanCollectionsToAdmin = async (adminId?: string): Promise<
   );
   return res.rowCount || 0;
 };
+
+export interface AdminUserSummary {
+  id: string;
+  username: string;
+  email: string | null;
+  role: UserRole;
+  isActive: boolean;
+  hasMcpToken: boolean;
+  mcpTokenCreatedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt: string | null;
+  collectionCount: number;
+  privateCollectionCount: number;
+  documentCount: number;
+  collections: Array<{
+    id: string;
+    name: string;
+    displayName: string;
+    description: string;
+    isPrivate: boolean;
+    documentCount: number;
+    chunkCount: number;
+    totalStorageBytes: number;
+    createdAt: string;
+  }>;
+}
+
+export const listAllUsersWithCollections = async (): Promise<AdminUserSummary[]> => {
+  const usersRes = await db.query(`
+    SELECT
+      u.id,
+      u.username,
+      u.email,
+      u.role,
+      u.is_active,
+      u.mcp_token,
+      u.mcp_token_created_at,
+      u.created_at,
+      u.updated_at,
+      u.last_login_at
+    FROM users u
+    ORDER BY (CASE WHEN u.role = 'admin' THEN 0 ELSE 1 END), u.created_at DESC
+  `);
+
+  const colsRes = await db.query(`
+    SELECT
+      c.id,
+      c.name,
+      c.display_name,
+      c.description,
+      c.is_private,
+      c.owner_id,
+      c.created_at,
+      COALESCE(d_stats.doc_count, 0)::int as "documentCount",
+      COALESCE(d_stats.total_size, 0)::bigint as "totalStorageBytes",
+      COALESCE(ch_stats.chunk_count, 0)::int as "chunkCount"
+    FROM collections c
+    LEFT JOIN (
+      SELECT collection_id, COUNT(id) as doc_count, SUM(file_size_bytes) as total_size
+      FROM documents
+      GROUP BY collection_id
+    ) d_stats ON d_stats.collection_id = c.id
+    LEFT JOIN (
+      SELECT d.collection_id, COUNT(ch.id) as chunk_count
+      FROM document_chunks ch
+      JOIN documents d ON d.id = ch.document_id
+      GROUP BY d.collection_id
+    ) ch_stats ON ch_stats.collection_id = c.id
+    ORDER BY c.created_at DESC
+  `);
+
+  const colsByOwner = new Map<string, AdminUserSummary['collections']>();
+  for (const row of colsRes.rows) {
+    if (!row.owner_id) continue;
+    const list = colsByOwner.get(row.owner_id) || [];
+    list.push({
+      id: row.id,
+      name: row.name,
+      displayName: row.display_name,
+      description: row.description || '',
+      isPrivate: Boolean(row.is_private),
+      documentCount: Number(row.documentCount || 0),
+      chunkCount: Number(row.chunkCount || 0),
+      totalStorageBytes: Number(row.totalStorageBytes || 0),
+      createdAt: row.created_at,
+    });
+    colsByOwner.set(row.owner_id, list);
+  }
+
+  return usersRes.rows.map((u) => {
+    const collections = colsByOwner.get(u.id) || [];
+    const privateCollectionCount = collections.filter((c) => c.isPrivate).length;
+    const documentCount = collections.reduce((sum, c) => sum + c.documentCount, 0);
+    return {
+      id: u.id,
+      username: u.username,
+      email: u.email ?? null,
+      role: u.role === 'admin' ? 'admin' : 'user',
+      isActive: Boolean(u.is_active),
+      hasMcpToken: Boolean(u.mcp_token),
+      mcpTokenCreatedAt: u.mcp_token_created_at ?? null,
+      createdAt: u.created_at,
+      updatedAt: u.updated_at,
+      lastLoginAt: u.last_login_at ?? null,
+      collectionCount: collections.length,
+      privateCollectionCount,
+      documentCount,
+      collections,
+    };
+  });
+};
+
+export const getUserById = async (userId: string): Promise<UserRecord | null> => {
+  const res = await db.query(
+    `
+    SELECT id, username, email, role, is_active, mcp_token, mcp_token_created_at, created_at, updated_at, last_login_at
+    FROM users
+    WHERE id = $1
+    LIMIT 1
+    `,
+    [userId]
+  );
+  if (res.rows.length === 0) return null;
+  return mapUserRow(res.rows[0]);
+};
+
+export const updateUserAdmin = async (
+  userId: string,
+  updates: { role?: UserRole; isActive?: boolean; email?: string | null }
+): Promise<UserRecord | null> => {
+  const existing = await getUserById(userId);
+  if (!existing) return null;
+
+  const nextRole: UserRole = updates.role !== undefined ? (updates.role === 'admin' ? 'admin' : 'user') : existing.role;
+  const nextActive = updates.isActive !== undefined ? Boolean(updates.isActive) : existing.isActive;
+  const nextEmail =
+    updates.email !== undefined ? (updates.email ? updates.email.trim().toLowerCase() : null) : existing.email;
+
+  const res = await db.query(
+    `
+    UPDATE users
+    SET role = $1, is_active = $2, email = $3, updated_at = CURRENT_TIMESTAMP
+    WHERE id = $4
+    RETURNING id, username, email, role, is_active, mcp_token, mcp_token_created_at, created_at, updated_at, last_login_at
+    `,
+    [nextRole, nextActive, nextEmail, userId]
+  );
+
+  // If account was deactivated, immediately revoke all active sessions
+  if (!nextActive) {
+    await db.query(`DELETE FROM user_sessions WHERE user_id = $1`, [userId]);
+  }
+
+  return mapUserRow(res.rows[0]);
+};
+
+export const adminResetUserPassword = async (userId: string, newPassword: string): Promise<boolean> => {
+  const newHash = await hashPassword(newPassword);
+  const res = await db.query(
+    `UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2`,
+    [newHash, userId]
+  );
+  if ((res.rowCount || 0) === 0) return false;
+  await db.query(`DELETE FROM user_sessions WHERE user_id = $1`, [userId]);
+  return true;
+};
+
+export const deleteUserAccount = async (
+  userId: string,
+  options: { deleteCollections?: boolean; reassignOwnerId?: string | null } = {}
+): Promise<boolean> => {
+  if (options.deleteCollections) {
+    await db.query(`DELETE FROM collections WHERE owner_id = $1`, [userId]);
+  } else {
+    const fallbackAdminId = options.reassignOwnerId ?? (await getPrimaryAdminId());
+    await db.query(`UPDATE collections SET owner_id = $1 WHERE owner_id = $2`, [fallbackAdminId, userId]);
+  }
+
+  const res = await db.query(`DELETE FROM users WHERE id = $1`, [userId]);
+  return (res.rowCount || 0) > 0;
+};

@@ -40,6 +40,7 @@ if (process.argv.includes('--stdio')) {
     // Import routers
     const authRouter = (await import('./routes/auth')).default;
     const publicRouter = (await import('./routes/public')).default;
+    const usersRouter = (await import('./routes/users')).default;
     const collectionsRouter = (await import('./routes/collections')).default;
     const documentsRouter = (await import('./routes/documents')).default;
     const searchRouter = (await import('./routes/search')).default;
@@ -80,6 +81,7 @@ if (process.argv.includes('--stdio')) {
     // Register REST routers
     app.use('/api/auth', authRouter);
     app.use('/api/public', publicRouter);
+    app.use('/api/users', usersRouter);
     app.use('/api/collections', collectionsRouter);
     app.use('/api', documentsRouter);
     app.use('/api/search', searchRouter);

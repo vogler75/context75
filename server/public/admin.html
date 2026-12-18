@@ -126,6 +126,10 @@
           <i data-lucide="activity"></i>
           <span>MCP Logs</span>
         </button>
+        <button class="nav-btn" data-tab="users">
+          <i data-lucide="users"></i>
+          <span>Users</span>
+        </button>
         <a class="nav-btn" href="/" style="text-decoration: none; margin-top: 8px; border-top: 1px solid var(--border-glass); padding-top: 14px;">
           <i data-lucide="globe"></i>
           <span>Public Portal</span>
@@ -564,6 +568,77 @@
         </div>
       </section>
 
+      <!-- Tab: Users Management -->
+      <section class="tab-content" id="tab-users">
+        <div class="mcp-logs-card">
+          <div class="mcp-chart-header" style="margin-bottom: 14px;">
+            <div>
+              <h2>Registered Users</h2>
+              <p class="mcp-chart-subtitle">Manage registered accounts, inspect each user's uploaded collections, and control access.</p>
+            </div>
+            <div class="mcp-kpi-strip" style="margin: 0;">
+              <div class="mcp-kpi-pill">
+                <span class="mcp-kpi-label">Total</span>
+                <strong id="users-kpi-total">0</strong>
+              </div>
+              <div class="mcp-kpi-pill">
+                <span class="mcp-kpi-label">Active</span>
+                <strong id="users-kpi-active">0</strong>
+              </div>
+              <div class="mcp-kpi-pill">
+                <span class="mcp-kpi-label">Admins</span>
+                <strong id="users-kpi-admins">0</strong>
+              </div>
+            </div>
+          </div>
+
+          <div class="mcp-logs-toolbar">
+            <div class="mcp-logs-filters">
+              <div class="mcp-search-box">
+                <i data-lucide="search"></i>
+                <input type="text" id="users-search-input" placeholder="Search username, email, or collection...">
+              </div>
+              <select id="users-role-filter" aria-label="Filter by role">
+                <option value="">All Roles</option>
+                <option value="admin">Admin</option>
+                <option value="user">User</option>
+              </select>
+              <select id="users-status-filter" aria-label="Filter by status">
+                <option value="">All Statuses</option>
+                <option value="active">Active</option>
+                <option value="disabled">Disabled</option>
+              </select>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="users-refresh-btn">
+              <i data-lucide="refresh-cw"></i>
+              <span>Refresh</span>
+            </button>
+          </div>
+
+          <div class="documents-table-container">
+            <table class="documents-table users-table">
+              <thead>
+                <tr>
+                  <th>User</th>
+                  <th>Role</th>
+                  <th>Status</th>
+                  <th>Uploaded Collections</th>
+                  <th>Last Login</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="users-table-body">
+                <!-- JS populated -->
+              </tbody>
+            </table>
+            <div class="empty-state hidden" id="users-empty-state">
+              <i data-lucide="users"></i>
+              <p>No users match the selected filters.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
     </main>
   </div>
 
@@ -729,6 +804,50 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" id="cancel-change-password-btn">Cancel</button>
           <button type="submit" class="btn btn-primary" id="submit-change-password-btn">Update Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- User Collections Modal -->
+  <div class="modal-backdrop hidden" id="user-collections-modal">
+    <div class="modal-card modal-large">
+      <div class="modal-header">
+        <h3 id="user-cols-modal-title">User Collections</h3>
+        <button class="btn-close-modal" id="close-user-cols-modal-btn">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="log-detail-meta" id="user-cols-modal-meta"></div>
+        <div id="user-cols-modal-list" class="user-cols-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Reset User Password Modal -->
+  <div class="modal-backdrop hidden" id="reset-user-password-modal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="reset-pw-modal-title">Reset User Password</h3>
+        <button class="btn-close-modal" id="close-reset-pw-modal-btn">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <form id="reset-user-password-form">
+        <input type="hidden" id="reset-pw-user-id">
+        <div class="modal-body">
+          <div class="form-group">
+            <label for="reset-pw-new-password">New Password</label>
+            <input type="password" id="reset-pw-new-password" minlength="8" placeholder="Minimum 8 characters" required>
+            <span class="field-hint">This will immediately sign out all active sessions for this user.</span>
+          </div>
+          <div class="form-error hidden" id="reset-pw-error"></div>
+          <div class="form-success hidden" id="reset-pw-success"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" id="cancel-reset-pw-btn">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="submit-reset-pw-btn">Reset Password</button>
         </div>
       </form>
     </div>
